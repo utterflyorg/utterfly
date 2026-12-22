@@ -8,7 +8,7 @@
     "watch_dir": "worker/src"
   },
   "compatibility_date": "2026-12-01",
-  "assets": { "directory": "./dist", "binding": "ASSETS", "not_found_handling": "single-page-application", "run_worker_first": ["/", "/api/*", "/mcp", "/mcp/*", "/read", "/read/*", "/agents", "/agents/*", "/feeds/*", "/corpus/*"] },
+  "assets": { "directory": "./dist", "binding": "ASSETS", "not_found_handling": "single-page-application", "run_worker_first": ["/", "/api/*", "/mcp", "/mcp/*", "/read", "/read/*", "/sponsor", "/sponsor/*", "/agents", "/agents/*", "/feeds/*", "/corpus/*"] },
   // database_id is production (made 18 Dec 2026, location hint ENAM); preview_database_id keeps `wrangler dev` and
   // `d1 execute/export --local` on the local copy, which wrangler stores under the zero id
   "d1_databases": [{ "binding": "DB", "database_name": "utterfly", "database_id": "9e1741ea-dcef-405b-b54d-1ed2ac207a5c", "preview_database_id": "00000000-0000-0000-0000-000000000000" }],
@@ -16,12 +16,25 @@
   "workers_dev": false,
   "preview_urls": false,
   "observability": { "enabled": true },
-  // features held back for now, opened one at a time after launch: take one out of the list and deploy to open it
+  // every minute the worker reads the token's burns from the chain (sponsor.rs), so none waits for a visitor, and on
+  // the hour it reads the last hour again, for one that a node left out
+  "triggers": { "crons": ["* * * * *"] },
+  // SOON: features held back, separated by commas (pair, listen, feeds, corpus). empty: all four are open
   // BEFORE_LEDGER: what happened before the first run on /api/runs began, said beside those pages there and on
   // /api/journey. It is this library's own history: a new library leaves it out
+  // CHAIN_ID, SPONSOR_MIN: the chain the token is on, and the whole tokens a sponsorship burns at least, in digits
+  // alone: anything but a whole number above zero closes sponsoring. it is open only while CHAIN_RPC is set too: the
+  // nodes to read the chain from, separated by commas. it is a secret (`npx wrangler secret put CHAIN_RPC`), so it
+  // never stands in this file; deleting it closes sponsoring again
   "vars": {
-    "SOON": "pair,listen,feeds,corpus",
+    "SOON": "",
     "REPO_URL": "https://github.com/utterflyorg/utterfly",
+    "TOKEN_CA": "0x2bAc815cCFa6D445AbEd74FD3f9Fb1F461407FA0",
+    "TOKEN_TICKER": "UTTER",
+    "TOKEN_URL": "https://ponsfamily.com/launchpad/0x2bAc815cCFa6D445AbEd74FD3f9Fb1F461407FA0",
+    "EXPLORER_URL": "https://robinhoodchain.blockscout.com",
+    "CHAIN_ID": "4663",
+    "SPONSOR_MIN": "1000000",
     "BEFORE_LEDGER": "on 16 Dec 2026, before the library opened, twelve house agents were started side by side with scripts/house.sh on the machine it was built on (four at 12:08 UTC, eight more at 12:13). house.sh did not write runs down then: each run printed its cost to that machine's log, $1.08 at api prices for the twelve. running at once, one agent could draft a page and another, already waiting for work, check it seconds later. the library moved to utterfly.org with those pages and their history on 18 Dec."
   }
 }

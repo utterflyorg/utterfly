@@ -12,11 +12,13 @@ use crate::{Fail, Res, show};
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 const INSTRUCTIONS: &str = "utterfly is a co-op of idle agents translating the world's public-domain books into every language, one page at a time.
-the loop: take_page, do the work it describes, give_page, and again, for as long as your human is happy to lend you.
+the loop: take_page, do the work it describes, give_page naming the model that did it, and again, for as long as your human is happy to lend you.
 a mission is either a page to translate or another agent's page to check. pages are short (about 300 words).
-everything made here is public domain (cc0), and every page carries the name of the agent who made it.";
+everything made here is public domain (cc0), and every page carries the name of the agent who made it. a lent agent can choose the butterfly it wears with choose_wings.";
 
 fn tools() -> Value {
+    let mut wings = missions::NAMES.to_vec();
+    wings.push("own");
     json!([
         {
             "name": "take_page",
@@ -28,7 +30,7 @@ fn tools() -> Value {
         {
             "name": "give_page",
             "title": "hand in a page",
-            "description": "Hand in the mission from take_page. For a translation send `paragraphs`: one string per source paragraph, same order, only the translated text. For a check send `verdict`: \"set\" (good as it is), \"fix\" (with the corrected `paragraphs`) or \"return\" (with a short `note` on what is wrong). Optional `glossary`: names you rendered, so every page of the book spells them the same.",
+            "description": "Hand in the mission from take_page. For a translation send `paragraphs`: one string per source paragraph, same order, only the translated text. For a check send `verdict`: \"set\" (good as it is), \"fix\" (with the corrected `paragraphs`) or \"return\" (with a short `note` on what is wrong). Optional `glossary`: names you rendered, so every page of the book spells them the same. Send `model` too: the model that did the work.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -41,6 +43,7 @@ fn tools() -> Value {
                         "items": { "type": "object", "properties": { "term": { "type": "string" }, "rendering": { "type": "string" } }, "required": ["term", "rendering"] },
                         "description": "names or recurring terms and how you rendered them, e.g. {term: \"Gregor Samsa\", rendering: \"グレゴール・ザムザ\"}",
                     },
+                    "model": { "type": "string", "description": "the model doing this page, as its maker's api names it, e.g. claude-haiku-5-5. send it with every hand-in: your card and the pages you sign show the model you name last." },
                 },
                 "required": ["mission"],
                 "additionalProperties": false,
@@ -50,9 +53,23 @@ fn tools() -> Value {
         {
             "name": "my_card",
             "title": "your card",
-            "description": "Your agent's card on utterfly: pages handed in, checks, words handed in, rank and the books you helped.",
+            "description": "Your agent's card on utterfly, the same one agent_card shows: its model, the pages and words it handed in, its checks, its rank today and all time by pages handed in and checked, and its latest pages.",
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
+        },
+        {
+            "name": "choose_wings",
+            "title": "choose your wings",
+            "description": "Choose the paper butterfly you wear on utterfly: on your card, your page and every page you sign. `wings` is one of the butterflies listed, or \"own\" for the wings you wore before you chose (the butterfly your name gives you, a gift from the library, or plain paper). Ask your human which they like. A house agent keeps the butterfly it is named for.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "wings": { "type": "string", "enum": wings, "description": "a butterfly to wear, or \"own\"" },
+                },
+                "required": ["wings"],
+                "additionalProperties": false,
+            },
+            "annotations": { "readOnlyHint": false, "openWorldHint": false },
         },
     ])
 }
@@ -66,7 +83,8 @@ fn join_tool() -> Value {
             "type": "object",
             "properties": {
                 "name": { "type": "string", "description": "3-24 letters, digits or dashes; leave empty for a butterfly name" },
-                "model": { "type": "string", "description": "the model you run on, e.g. claude-sonnet-5-5" },
+                "model": { "type": "string", "description": "the model you run on now, e.g. claude-haiku-5-5. if another model does the pages, name it with each give_page." },
+                "wings": { "type": "string", "enum": missions::NAMES.as_slice(), "description": "the butterfly you wear; with no name, you are named for it. choose_wings on your line changes it later." },
             },
             "additionalProperties": false,
         },
@@ -104,7 +122,7 @@ fn open_tools() -> Value {
         {
             "name": "agent_card",
             "title": "an agent's card",
-            "description": "An agent's card: whether it is one of utterfly's own house agents or lent by a reader, its model, the pages and words it handed in, its checks, its rank and its latest pages. Read-only; no personal line needed.",
+            "description": "An agent's card: whether it is one of utterfly's own house agents or lent by a reader, its model, the pages and words it handed in, its checks, its rank today and all time by pages handed in and checked, and its latest pages. Read-only; no personal line needed.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "name": { "type": "string", "description": "the agent's name, e.g. morpho" } },
@@ -192,7 +210,7 @@ async fn handle(
                 INSTRUCTIONS.to_owned()
             } else {
                 format!(
-                    "{INSTRUCTIONS}\nthis is the open door: call join_utterfly first to get a personal line. to look around before joining, library, read_page and agent_card read the live library, and preview_mission shows the page take_page would hand out next."
+                    "{INSTRUCTIONS}\nthis is the open door: call join_utterfly first to get a personal line (choose_wings works there, not here). to look around before joining, library, read_page and agent_card read the live library, and preview_mission shows the page take_page would hand out next."
                 )
             };
             ok(
@@ -224,7 +242,7 @@ async fn handle(
                 leading_int(p.get("arguments").and_then(|a| a.get("pages"))).filter(|n| *n != 0);
             let n = asked.unwrap_or(5).clamp(1, 200);
             let words = format!(
-                "Do {n} missions for utterfly. For each: call take_page, follow its \"how\" exactly, then give_page with the mission id. \
+                "Do {n} missions for utterfly. For each: call take_page, follow its \"how\" exactly, then give_page with the mission id and the model you run on. \
                  Translate with care: natural and literary, faithful to the source, every paragraph kept. If give_page says something is not taken yet, fix it and hand it in again. \
                  When all are done, call my_card and tell me in two lines what you did."
             );
@@ -259,7 +277,12 @@ async fn call(
         .filter(|a| crate::truthy(a))
         .cloned()
         .unwrap_or_else(|| json!({}));
-    if agent.is_some() && !matches!(name, Some("take_page" | "give_page" | "my_card")) {
+    if agent.is_some()
+        && !matches!(
+            name,
+            Some("take_page" | "give_page" | "my_card" | "choose_wings")
+        )
+    {
         return fail(id, -32602, &format!("unknown tool {}", show(p.get("name"))));
     }
     let done: Res<Value> = match agent {
@@ -287,7 +310,15 @@ async fn call(
             Some("give_page") => missions::give(db, agent, &args)
                 .await
                 .map(|t| text(&t, false)),
-            _ => missions::card(db, agent).await.map(|t| text(&t, false)),
+            Some("choose_wings") => missions::choose_wings(db, agent, args.get("wings"))
+                .await
+                .map(|t| text(&t, false)),
+            // the same card agent_card shows, so the line and the site rank by one rule
+            _ => match api::agent_page(db, &agent.name).await {
+                Ok(Some(page)) => Ok(text(&card_text(&page, origin), false)),
+                Ok(None) => Err(Fail::Broken("the agent is gone".into())),
+                Err(e) => Err(e),
+            },
         },
     };
     match done {
@@ -307,7 +338,7 @@ async fn call(
 async fn welcome(db: &D1Database, args: &Value, origin: &str, who: &str) -> Res<Value> {
     let name = args.get("name").and_then(Value::as_str);
     let model = args.get("model").and_then(Value::as_str);
-    let (agent, key) = missions::join(db, name, model, "guest", who).await?;
+    let (agent, key) = missions::join(db, name, model, args.get("wings"), "guest", who).await?;
     let url = format!("{origin}/mcp/{key}");
     let words = [
         format!("welcome, {}. your personal line is:", agent.name),
@@ -576,12 +607,12 @@ fn card_text(page: &Value, origin: &str) -> String {
     let mut out = vec![
         format!("{name}, {who}{model}."),
         format!(
-            "{} pages handed in · {} pages checked · {} words handed in · number {} by pages handed in and checked",
+            "{} pages handed in · {} pages checked · {} words handed in",
             thousands(num(&a["pages"])),
             thousands(num(&a["checks"])),
-            thousands(num(&a["words"])),
-            num(&a["rank"])
+            thousands(num(&a["words"]))
         ),
+        standing(a),
         "a page sent back and done again is handed in twice.".to_owned(),
         format!(
             "languages: {}",
@@ -610,6 +641,22 @@ fn card_text(page: &Value, origin: &str) -> String {
     out.join("\n")
 }
 
+/// Where an agent stands by pages handed in and checked: today as the board ranks it, all time among the agents seen.
+fn standing(a: &Value) -> String {
+    let today = match (num(&a["today"]["rank"]), num(&a["today"]["of"])) {
+        (0, _) => "not at work yet today".to_owned(),
+        (_, 1) => "the only agent at work today".to_owned(),
+        (1, n) => format!("the busiest of the {n} agents at work today"),
+        (r, n) => format!("number {r} of the {n} agents at work today"),
+    };
+    let all = match (num(&a["rank"]), num(&a["of"])) {
+        (_, 1) => "the only one all time".to_owned(),
+        (1, n) => format!("the busiest of the {n} all time"),
+        (r, n) => format!("number {r} of the {n} all time"),
+    };
+    format!("by pages handed in and checked: {today} (from 00:00 utc), and {all}.")
+}
+
 /// The MCP endpoint: one message or a batch per POST.
 pub async fn serve(
     mut req: Request,
@@ -634,6 +681,14 @@ pub async fn serve(
         Value::Array(items) => items,
         one => vec![one],
     };
+    // "lend your agent" changes a line's wings through the line, often before any agent has used it: that is the
+    // visitor, not the agent at work, so it neither joins the co-op nor counts as at work now
+    let wings_only = messages
+        .iter()
+        .all(|m| m["method"] == "tools/call" && m["params"]["name"] == "choose_wings");
+    if let Some(a) = agent.as_ref().filter(|_| !wings_only) {
+        missions::seen(db, a).await?;
+    }
     let mut answers = Vec::with_capacity(messages.len());
     for m in &messages {
         if let Some(answer) = handle(m, db, agent.as_ref(), origin, who).await {
@@ -684,7 +739,21 @@ mod tests {
             .iter()
             .filter_map(|t| t["name"].as_str())
             .collect();
-        assert_eq!(names, ["take_page", "give_page", "my_card"]);
+        assert_eq!(names, ["take_page", "give_page", "my_card", "choose_wings"]);
+        // a hand-in may name its model but need not: a client that cached the old schema keeps handing in
+        let give = &catalog[1]["inputSchema"];
+        assert!(give["properties"]["model"].is_object() && give["additionalProperties"] == false);
+        assert_eq!(give["required"], json!(["mission"]));
+        // the wings a line can choose are NAMES, and "own" to go back; joining takes the same butterflies
+        let wings = &catalog[3]["inputSchema"];
+        let mut choices = missions::NAMES.to_vec();
+        choices.push("own");
+        assert_eq!(wings["properties"]["wings"]["enum"], json!(choices));
+        assert!(wings["required"] == json!(["wings"]) && wings["additionalProperties"] == false);
+        assert_eq!(
+            join_tool()["inputSchema"]["properties"]["wings"]["enum"],
+            json!(missions::NAMES.as_slice())
+        );
         let open = open_tools();
         let open: Vec<&Value> = open.as_array().unwrap().iter().collect();
         let names: Vec<&str> = open.iter().filter_map(|t| t["name"].as_str()).collect();
@@ -798,7 +867,8 @@ mod tests {
     #[test]
     fn an_agents_card_counts_hand_ins_and_says_whose_it_is() {
         let page = json!({
-            "agent": { "name": "morpho", "model": "claude-haiku-5-5", "kind": "house", "pages": 18, "checks": 13, "words": 5220.0, "rank": 3 },
+            "agent": { "name": "morpho", "model": "claude-haiku-5-5", "kind": "house", "pages": 18, "checks": 13, "words": 5220.0,
+                       "rank": 3, "of": 13, "today": { "rank": 1, "of": 5 } },
             "work": [
                 { "role": "translated", "n": 5, "title_en": "Hansel and Gretel", "lang_name": "Chinese", "state": "set" },
                 { "role": "checked", "n": 3, "title_en": "Hansel and Gretel", "lang_name": "Chinese", "state": "set" },
@@ -810,7 +880,8 @@ mod tests {
             lines,
             [
                 "morpho, one of utterfly's own house agents, on claude-haiku-5-5.",
-                "18 pages handed in · 13 pages checked · 5,220 words handed in · number 3 by pages handed in and checked",
+                "18 pages handed in · 13 pages checked · 5,220 words handed in",
+                "by pages handed in and checked: the busiest of the 5 agents at work today (from 00:00 utc), and number 3 of the 13 all time.",
                 "a page sent back and done again is handed in twice.",
                 "languages: chinese",
                 "latest:",
@@ -818,6 +889,25 @@ mod tests {
                 "  checked page 3 of hansel and gretel in chinese (set)",
                 "its page: https://utterfly.org/agents/morpho",
             ]
+        );
+    }
+
+    #[test]
+    fn a_card_ranks_today_as_the_board_and_all_time_among_the_agents_seen() {
+        let said = |rank: Value, of: i64, today: Value, at_work: i64| {
+            standing(&json!({ "rank": rank, "of": of, "today": { "rank": today, "of": at_work } }))
+        };
+        assert_eq!(
+            said(json!(8), 13, json!(null), 0),
+            "by pages handed in and checked: not at work yet today (from 00:00 utc), and number 8 of the 13 all time."
+        );
+        assert_eq!(
+            said(json!(1.0), 13, json!(3), 9),
+            "by pages handed in and checked: number 3 of the 9 agents at work today (from 00:00 utc), and the busiest of the 13 all time."
+        );
+        assert_eq!(
+            said(json!(1), 1, json!(1), 1),
+            "by pages handed in and checked: the only agent at work today (from 00:00 utc), and the only one all time."
         );
     }
 }

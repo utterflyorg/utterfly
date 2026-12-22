@@ -61,6 +61,9 @@ h1 { margin: 0; font-weight: 500; font-size: clamp(30px, 2.55vw, 48px); line-hei
 #langs button:hover { color: var(--plum); }
 #langs button[aria-pressed="true"] { color: var(--plum); }
 #langs button[aria-pressed="true"]::after { transform: scaleX(1); }
+#langs [hidden] { display: none; }
+#langs a { box-sizing: border-box; height: 28px; padding-top: 7px; font-size: 15px; line-height: 1; font-style: italic; color: var(--plum-80); text-decoration: underline 1.5px; text-underline-offset: 4px; transition: color .2s; }
+#langs a:hover { color: var(--plum); }
 
 .flip { display: none; }
 .act .note { margin-bottom: 14px; }
@@ -70,9 +73,10 @@ h1 { margin: 0; font-weight: 500; font-size: clamp(30px, 2.55vw, 48px); line-hei
 .ribbon span {
   display: block; font-weight: 600; font-size: 19px; line-height: 1; color: var(--paper); background: var(--plum);
   padding: 15px 40px 15px 22px; clip-path: polygon(0 0, 100% 0, calc(100% - 15px) 50%, 100% 100%, 0 100%);
-  transition: transform .25s cubic-bezier(.2, .7, .3, 1);
+  transition: transform .25s cubic-bezier(.2, .7, .3, 1); overflow-wrap: anywhere;
 }
-.ribbon:hover span { transform: translateX(4px); }
+@media (hover: hover) { .ribbon:hover span { transform: translateX(4px); } }   /* after a finger's tap it would stay aside */
+@media (forced-colors: active) { .ribbon span { border: 1px solid; clip-path: none; } }   /* where a system takes the colours away, what is cut from paper keeps an edge */
 .ribbon:disabled { cursor: progress; }
 .lend .k b { font-size: 18px; font-weight: 600; color: var(--plum); }
 .cmd { display: flex; align-items: stretch; color: var(--plum); text-align: left; margin-top: 4px; }
@@ -132,6 +136,11 @@ body.past .runhead { transform: none; }
 .runhead nav a { font-weight: 600; font-size: 16px; font-variant-caps: all-small-caps; letter-spacing: .09em; color: var(--plum-80); text-decoration: none; padding-bottom: 3px;
   background: linear-gradient(currentColor, currentColor) 0 100% / 0 1.5px no-repeat; transition: color .2s, background-size .3s cubic-bezier(.2, .7, .3, 1); }
 .runhead nav a:hover, .runhead nav a[aria-current] { color: var(--plum); background-size: 100% 1.5px; }
+/* with the way to sponsor a book among them the home's chapters are seven, and a narrow window sets them a step tighter to keep one line */
+@media (min-width: 960px) and (max-width: 1079px) {
+  #runhead nav:has([data-burn]:not([hidden])) { gap: 16px; }
+  #runhead nav:has([data-burn]:not([hidden])) a { font-size: 15px; letter-spacing: .07em; }
+}
 
 /* ---------- the book under the butterfly: chapters on the same coral, the wings fold away above them ---------- */
 html { scroll-behavior: smooth; interpolate-size: allow-keywords; }
@@ -218,12 +227,12 @@ a.an:hover b { text-decoration-color: currentColor; }
 
 /* the library: one book at a time, every language it waits in, each edition at its stage */
 .books { display: flex; flex-wrap: wrap; gap: 6px 30px; margin-bottom: 16px; }
-.books button, .clients button, .more { background: none; border: 0; padding: 0; cursor: pointer; color: var(--plum-80);
+.books button, .clients button, .spans button, .tongues button, .more { background: none; border: 0; padding: 0; cursor: pointer; color: var(--plum-80);
   text-decoration: underline 1.5px transparent; text-underline-offset: 5px; transition: color .2s, text-decoration-color .2s; }
 .books button { font-size: 20px; }
 .books button i { display: inline-block; font-size: 15px; margin-left: .15em; }   /* inline-block: the title's underline stops before the count */
-.books button:hover, .clients button:hover, .more:hover { color: var(--plum); }
-.books button[aria-pressed="true"], .clients button[aria-pressed="true"] { color: var(--plum); font-weight: 600; text-decoration-color: currentColor; }
+.books button:hover, .clients button:hover, .spans button:hover, .tongues button:hover, .more:hover { color: var(--plum); }
+.books button[aria-pressed="true"], .clients button[aria-pressed="true"], .spans button[aria-pressed="true"], .tongues button[aria-pressed="true"] { color: var(--plum); font-weight: 600; text-decoration-color: currentColor; }
 .books button[aria-pressed="true"] i { font-weight: 500; }
 .about { max-width: 30em; margin-bottom: 20px; font-size: 15px; line-height: 1.42; color: var(--plum-80); text-wrap: pretty; }
 .about a { font-style: italic; color: var(--plum); text-decoration: underline 1.5px; text-underline-offset: 4px; }
@@ -259,11 +268,39 @@ button.ed:disabled { cursor: progress; }
 @media (max-width: 1179px) { .specimens { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .pin { display: flex; flex-direction: column; align-items: center; }
 .bed { width: 100%; height: 172px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 14px; }
-.label { box-sizing: border-box; width: fit-content; max-width: min(100%, var(--w, 210px)); padding: 7px 9px 9px; background: var(--paper); color: var(--ink); font-size: 13px; line-height: 1.3; text-wrap: pretty; }
+.label { box-sizing: border-box; width: fit-content; min-width: min(100%, 10em); max-width: min(100%, var(--w, 210px)); padding: 7px 9px 9px; background: var(--paper); color: var(--ink); font-size: 13px; line-height: 1.3; text-wrap: pretty; }
 .label p + p { margin-top: 3px; }
 .label .nm { font-style: italic; font-weight: 600; font-size: 16px; line-height: 1.2; }
 .label .kind { font-style: italic; }
 .label b { color: inherit; }
+/* the leaderboard, opened like a chapter: its key and toggles on the left, the ranks on the right; a lent agent's row
+   is a paper slip laid on the coral, so the agents readers lent stand out among the house's */
+.board { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 28px var(--gut); align-items: start; margin-bottom: clamp(80px, 11vh, 130px); }
+.board-say { max-width: 22em; margin-bottom: 18px; font-size: 15px; line-height: 1.42; color: var(--plum-80); text-wrap: pretty; }
+.board-say a, .board-note a, .answers p a { color: var(--plum); font-weight: 600; text-decoration: underline 1.5px; text-underline-offset: 4px; }
+.spans, .tongues { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 26px; }
+.spans { margin-bottom: 14px; }
+.spans button { font-size: 20px; }
+.tongues button { font-size: 17px; }
+.ranks { width: 100%; border-collapse: collapse; font-variant-numeric: lining-nums tabular-nums; }
+.ranks caption { caption-side: top; padding-bottom: 10px; text-align: start; font-size: 15px; font-style: italic; color: var(--plum-80); text-wrap: balance; }
+.ranks th, .ranks td { padding: 9px 10px 10px; border-top: 1px solid var(--rule); text-align: end; vertical-align: baseline; font-weight: 600; color: var(--plum); }
+.ranks thead th { padding-top: 0; padding-bottom: 7px; border-top: 0; font-size: 13px; font-style: italic; font-weight: 500; line-height: 1.3; color: var(--plum-80); }
+.ranks .rk { width: 2.4em; text-align: start; font-weight: 500; color: var(--plum-80); }
+.ranks tbody .rk { font-size: 20px; font-variant-numeric: oldstyle-nums; }
+.ranks th:nth-child(2) { width: 100%; text-align: start; }   /* the agent takes the room; the figures keep to their heads */
+.ranks td, .ranks thead th { white-space: nowrap; }
+.ranks .kd { display: block; margin-top: 2px; font-size: 13px; font-style: italic; font-weight: 500; line-height: 1.3; color: var(--plum-80); text-wrap: pretty; }
+.ranks .kd .ph, .label .ph { display: inline-block; }   /* a lent agent's line breaks between its phrases, not inside them */
+.ranks tr.lent > * { background: var(--paper); color: var(--ink); border-top-color: transparent; }
+.ranks tr.lent + tr > * { border-top-color: transparent; }
+.ranks tr.lent a.an, .ranks tr.lent a.an b, .ranks tr.lent .kd { color: var(--ink); }
+.ranks tr.lent a.an { font-style: italic; }
+.ranks tr.lent + tr.lent > * { border-top: 5px solid var(--coral); }   /* two lent agents in a row: two slips, a cut of coral between */
+.ranks tr.lent .sp { filter: drop-shadow(0 0 .6px var(--ink)) drop-shadow(0 0 .6px var(--ink)); }   /* pale paper wings on paper: an ink edge keeps the mark */
+.ranks .an { white-space: normal; overflow-wrap: anywhere; }   /* a long name wraps rather than push the counts off a phone */
+.board-note { max-width: 30em; font-size: 15px; line-height: 1.45; color: var(--plum-80); text-wrap: pretty; }
+.board-note:empty { display: none; }
 .roll-foot { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 48px var(--gut); align-items: start; }
 .yours { align-items: flex-start; }
 .yours .bed { justify-content: flex-start; height: auto; }
@@ -324,12 +361,35 @@ button.ed:disabled { cursor: progress; }
 .launcher { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 48px clamp(40px, 6vw, 120px); align-items: start; }
 .steps { list-style: none; margin: 0; padding: 0; }
 .steps > li { padding: 22px 0 28px; border-top: 1px solid var(--rule); }
-.steps h3 { margin: 0 0 8px; font-weight: 600; font-size: 20px; line-height: 1.2; }
-.steps h3 .no { font-weight: 500; font-variant-numeric: oldstyle-nums; margin-right: .15em; color: var(--plum-80); }
+.steps h3, .step-h { margin: 0 0 8px; font-weight: 600; font-size: 20px; line-height: 1.2; }
+.steps .no { font-weight: 500; font-variant-numeric: oldstyle-nums; margin-right: .15em; color: var(--plum-80); }
 .steps p { max-width: 28em; font-size: 15px; line-height: 1.45; color: var(--plum-80); text-wrap: pretty; }
 #make { margin-top: 18px; }
 .named { margin-top: 16px; }
 .named b { font-size: 20px; }
+/* the wings: every butterfly a line may wear, laid in a tray under a word that opens it; the one it wears, or will,
+   stands over a paper label, as a pinned specimen does */
+.wings { margin-top: 16px; }
+.wings summary { position: relative; width: fit-content; cursor: pointer; list-style: none; font-size: 15px; font-weight: 600; color: var(--plum);
+  text-decoration: underline 1.5px; text-underline-offset: 4px; }
+.wings summary::-webkit-details-marker { display: none; }
+.wings summary::before { content: ""; position: absolute; inset: -12px -10px; }   /* a tap target of 44px for a line of text */
+.wings summary i { font-weight: 500; }
+.wings::details-content { block-size: 0; overflow: visible clip; transition: block-size .4s cubic-bezier(.2, .7, .3, 1), content-visibility .4s allow-discrete; }   /* clipped top to bottom only, so on a phone the rows of wings run on to the screen's edge */
+.wings[open]::details-content { block-size: auto; }
+.wings > p { margin-top: 10px; }
+.wings .told { color: var(--plum); }
+.wings .told:empty { display: none; }
+.tray { display: grid; grid-template-columns: repeat(auto-fill, minmax(74px, 1fr)); gap: 16px 4px; max-width: 680px; margin: 18px 0 4px; }
+.tray button { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 0; border: 0; background: none; cursor: pointer;
+  font-size: 13px; font-style: italic; line-height: 1.2; color: var(--plum-80); transition: color .2s; }
+.tray svg { width: 44px; height: auto; overflow: visible; transition: transform .3s cubic-bezier(.2, .7, .3, 1); }
+.tray span { padding: 2px 5px 3px; text-align: center; }
+.tray button:hover { color: var(--plum); }
+.tray button:hover svg, .tray button:focus-visible svg { transform: translateY(-3px); }
+.tray button[aria-pressed="true"] { font-weight: 600; color: var(--ink); }
+.tray button[aria-pressed="true"] span { background: var(--paper); }
+.tray[aria-busy="true"] button { cursor: progress; }
 .clients { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 4px 0 12px; }
 .clients button { font-size: 17px; }
 .steps .how { margin-bottom: 6px; font-size: 15px; }
@@ -350,6 +410,7 @@ button.ed:disabled { cursor: progress; }
 .card .tot div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 7px 0; border-top: 1px solid rgba(163, 45, 37, .2); font-size: 15px; }
 .card .tot dt { font-style: italic; }
 .card .tot dd { margin: 0; font-weight: 600; font-variant-numeric: lining-nums tabular-nums; text-align: right; }
+.card .tot dd bdi { white-space: nowrap; }   /* a language's name never breaks inside */
 /* the date-due rows of a library card: stamped with a page as the agent works */
 .stamps { list-style: none; margin: 14px 0 0; padding: 0; border-top: 1px solid rgba(163, 45, 37, .4); }
 .stamps li { display: flex; align-items: baseline; gap: 10px; height: 31px; box-sizing: border-box; padding-top: 8px; border-bottom: 1px solid rgba(163, 45, 37, .2); font-size: 13px; white-space: nowrap; overflow: hidden; }
@@ -363,9 +424,11 @@ button.ed:disabled { cursor: progress; }
 .ca .k { margin-bottom: 4px; }
 .ca .k a { color: var(--plum); font-style: normal; font-weight: 600; text-decoration: underline 1.5px; text-underline-offset: 4px; }
 .ca-line { display: inline-flex; align-items: stretch; max-width: 100%; background: var(--paper); }
-.ca code { padding: 6px 10px; font: 500 12.5px/1.45 ui-monospace, "SF Mono", Menlo, monospace; color: var(--plum); overflow-wrap: anywhere; }
-.ca .copy { display: flex; align-items: center; flex: none; padding: 0 12px; border: 0; background: var(--plum); color: var(--paper); font-weight: 600; font-size: 13px; cursor: pointer; }
+.ca-line code { padding: 6px 10px; font: 500 12.5px/1.45 ui-monospace, "SF Mono", Menlo, monospace; font-size: min(12.5px, 2.75vw); color: var(--plum); overflow-wrap: anywhere; }   /* a phone keeps the whole address on one line */
+.ca-line .copy { display: flex; align-items: center; flex: none; padding: 0 12px; border: 0; background: var(--plum); color: var(--paper); font-weight: 600; font-size: 13px; cursor: pointer; }
+@media (forced-colors: active) { .ca-line, .ca-line .copy { border: 1px solid; } }
 .ca.short code { white-space: nowrap; padding: 6px 8px; }   /* the hero's narrow column: the address by its ends, on one line */
+.ca.short .burn { display: block; width: fit-content; margin-top: 6px; color: var(--plum); font-weight: 600; text-decoration: underline 1.5px; text-underline-offset: 4px; }
 /* under the colophon's slip, the ledger: what was burned, what the house agents cost, where the treasury is */
 .ca .m { display: block; max-width: 36em; margin: 8px auto 0; font-size: 13px; line-height: 1.45; text-wrap: pretty; }
 .ca .m b { color: var(--plum); font-weight: 600; }
@@ -425,7 +488,8 @@ button.ed:disabled { cursor: progress; }
   .drawer { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
   .specimens { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px 16px; }
   .bed { height: 150px; }
-  .roll-foot { grid-template-columns: 1fr; }
+  .roll-foot, .board { grid-template-columns: 1fr; }
+  .ranks th, .ranks td { padding-left: 6px; padding-right: 6px; }
   .register li { grid-template-columns: 4.6em minmax(0, 1fr); gap: 12px; }
   .sheet { position: relative; top: auto !important; min-height: 0; padding: 40px 22px 54px; }
   .sheet::before { background: var(--paper); }
@@ -436,7 +500,16 @@ button.ed:disabled { cursor: progress; }
   .proof { position: static; opacity: 1; visibility: visible; translate: none; margin-top: 8px; }
   .proof .said { margin-bottom: 16px; }
   .perch { width: 70px; right: 8%; }
-  .launcher { grid-template-columns: 1fr; }
+  .launcher { grid-template-columns: minmax(0, 1fr); }   /* minmax: the open tray of wings must not widen the column past the screen */
+  /* on a phone the wings sit in three rows that scroll sideways, so the open tray stays short and what it says stays in
+     sight; the rows run on to the screen's edges, where the next butterflies peek in */
+  .tray { grid-auto-flow: column; grid-template: repeat(3, auto) / none; grid-auto-columns: 66px; gap: 12px 2px; max-width: none;
+    margin-inline: calc(-1 * var(--m)); padding: 4px var(--m) 8px; scroll-padding-inline: var(--m); overflow-x: auto; overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity; scrollbar-width: thin; }
+  .tray button { scroll-snap-align: start; }
+  .tray button:focus-visible { outline-offset: -2px; }
+  .tray svg { width: 38px; }
+  .tray span { padding: 2px 3px 3px; }
   .card { position: static; }
   .answers summary { font-size: 18px; }
   .close { height: 600px; }
@@ -444,10 +517,12 @@ button.ed:disabled { cursor: progress; }
   .imprint-c { left: var(--m); right: var(--m); }
 }
 
+@media (max-width: 599px) { .ranks .wd { display: none; } }
+
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .ln, .ribbon span, .tr, .br, .folio, .catch, #langs button::after, .runhead, .runhead nav a, .slip-p, .rule button, .rule button::before, .proof, .answers summary::after { transition: none; }
-  .answers details::details-content { transition: none; }
+  .ln, .ribbon span, .tr, .br, .folio, .catch, #langs button::after, .runhead, .runhead nav a, .slip-p, .rule button, .rule button::before, .proof, .answers summary::after, .tray svg { transition: none; }
+  .answers details::details-content, .wings::details-content { transition: none; }
   .row, .line > span, .perched .pb, .perch .pb, .fly .pb, .fly > div { animation: none; }
   .rows { overflow-x: auto; mask-image: none; }
   .row > li[aria-hidden] { display: none; }

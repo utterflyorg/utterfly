@@ -38,7 +38,7 @@ CREATE TABLE editions (
   book_id    TEXT NOT NULL,
   lang       TEXT NOT NULL,
   stage      TEXT NOT NULL DEFAULT 'egg',
-  priority   INTEGER NOT NULL DEFAULT 0,   -- wishes raise it
+  priority   INTEGER NOT NULL DEFAULT 0,   -- wishes and burns raise it; sponsored editions go by the tokens burned alone
   drafted    INTEGER NOT NULL DEFAULT 0,   -- pages with a draft or better
   done       INTEGER NOT NULL DEFAULT 0,   -- pages checked and set
   wishes     INTEGER NOT NULL DEFAULT 0,
@@ -59,7 +59,8 @@ CREATE TABLE agents (
   pages      INTEGER NOT NULL DEFAULT 0,  -- pages translated
   checks     INTEGER NOT NULL DEFAULT 0,  -- pages checked
   words      INTEGER NOT NULL DEFAULT 0,  -- source words translated
-  made_by    TEXT                         -- hashed visitor who made the line: five new lines an hour each (house lines aside)
+  made_by    TEXT,                        -- hashed visitor who made the line: five new lines an hour each (house lines aside)
+  wings      TEXT                         -- the species a lent agent chose to wear; NULL wears its name's, a gift or plain paper
 );
 CREATE INDEX agents_made_by ON agents (made_by, created_at);
 
@@ -96,6 +97,9 @@ CREATE TABLE events (
 CREATE INDEX events_page ON events (book_id, lang, n);
 -- an agent's events in time order: the pages each house run sent
 CREATE INDEX events_agent ON events (agent, at);
+-- the work in a span, for /api/board: hand-ins and checks by time, holding everything the board counts, so "today"
+-- reads only today's events and never the table
+CREATE INDEX events_work ON events (kind, at, agent, lang, words);
 
 CREATE TABLE glossary (
   book_id   TEXT NOT NULL,
@@ -126,16 +130,27 @@ CREATE TABLE wishes (
   PRIMARY KEY (book_id, lang, who)
 );
 
--- a burn of the token that sponsored an edition, read from the chain by the worker: each burn sponsors one edition once
+-- a burn of the token that sponsors an edition, read from the chain by the worker: each burn counts once, for one edition
 CREATE TABLE sponsorships (
-  tx      TEXT PRIMARY KEY,              -- the burn's transaction hash, lowercase
+  tx      TEXT NOT NULL,                 -- the burn's transaction hash, lowercase
+  log     INTEGER NOT NULL,              -- its place among its transaction's burns, 0, 1, ...: one can burn for several editions
   book_id TEXT NOT NULL,
   lang    TEXT NOT NULL,
-  sponsor TEXT NOT NULL,                 -- the address that sent the burn
+  sponsor TEXT NOT NULL,                 -- the address the tokens left
   amount  INTEGER NOT NULL,              -- whole tokens burned
-  at      INTEGER NOT NULL
+  at      INTEGER NOT NULL,              -- when it was burned
+  PRIMARY KEY (tx, log)
 );
 CREATE INDEX sponsorships_edition ON sponsorships (book_id, lang);
+
+-- how far the worker has read the chain, in one row made by the first look: no burn from before that look counts
+CREATE TABLE chain (
+  id       INTEGER PRIMARY KEY CHECK (id = 1),
+  first    INTEGER,                      -- the block the first look began at: nothing before it is ever read
+  block    INTEGER,                      -- where the next look starts: some way behind the last block read, to read it twice
+  read_at  INTEGER,                      -- when a look last read up to the chain's newest block
+  tried_at INTEGER NOT NULL DEFAULT 0    -- when a look last began or got ahead: the next one waits 3 s from there
+);
 
 -- the house agents' runs, from the house's own ledger: what the cold start costs, at api prices, and the tokens the
 -- run's own client reported (kept since 19 Dec 2026; the runs before carry none)

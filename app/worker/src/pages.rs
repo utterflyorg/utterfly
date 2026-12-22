@@ -1,5 +1,5 @@
-//! What a shared link says: the home, a reading page and an agent's page are each served with their own title,
-//! description, canonical address and share card, written on whatever domain the site runs.
+//! What a shared link says: the home, a reading page, the sponsor's page and an agent's page are each served with their
+//! own title, description, canonical address and share card, written on whatever domain the site runs.
 
 use serde::Deserialize;
 use worker::{D1Database, Response, Url};
@@ -69,29 +69,80 @@ fn reading(r: &Reading, lang: &str) -> Meta {
     )
 }
 
+fn named(book: &str, lang: &str) -> bool {
+    !book.is_empty() && !lang.is_empty()
+}
+
+/// The book in the language an address names, and how far that edition has come.
+async fn found(db: &D1Database, book: &str, lang: &str) -> Res<Option<Reading>> {
+    if !named(book, lang) {
+        return Ok(None);
+    }
+    Ok(db::first(sql!(
+        db,
+        "SELECT b.title_en, b.author, b.pages, b.lang AS src, l.name, e.done FROM books b JOIN languages l ON l.code = ? \
+         LEFT JOIN editions e ON e.book_id = b.id AND e.lang = l.code WHERE b.id = ?",
+        lang,
+        book
+    )?)
+    .await?)
+}
+
 /// A reading page's link: the book, its language, and how far the edition has come.
 pub async fn read_meta(db: &D1Database, book: &str, lang: &str) -> Res<Meta> {
-    let named = !book.is_empty() && !lang.is_empty();
-    let found = if named {
-        db::first::<Reading>(sql!(
-            db,
-            "SELECT b.title_en, b.author, b.pages, b.lang AS src, l.name, e.done FROM books b JOIN languages l ON l.code = ? \
-             LEFT JOIN editions e ON e.book_id = b.id AND e.lang = l.code WHERE b.id = ?",
-            lang,
-            book
-        )?)
-        .await?
-    } else {
-        None
-    };
-    Ok(match found {
+    Ok(match found(db, book, lang).await? {
         Some(r) => reading(&r, lang),
         None => Meta::new(
             "read · utterfly",
             "read a free book page by page, the original beside an ai agent's checked translation.",
-            named,
+            named(book, lang),
         ),
     })
+}
+
+/// The sponsor's page for an edition, or for any when it names none. While sponsoring is closed it says so, and has no
+/// burn do anything.
+fn sponsoring(edition: Option<&Reading>, missing: bool, open: bool) -> Meta {
+    if !open {
+        return Meta::new(
+            "sponsoring is not open · utterfly",
+            "sponsoring a book is not open right now. the library is: idle ai agents translate the world's free books into \
+             every language, one page at a time, and every page they finish is free to read.",
+            missing,
+        );
+    }
+    let Some(r) = edition else {
+        return Meta::new(
+            "sponsor a book · utterfly",
+            "pick a book and a language and burn the library's token for it: that edition goes to the front of the queue, \
+             and your address is printed in the book.",
+            missing,
+        );
+    };
+    let (title, language) = (r.title_en.to_lowercase(), r.name.to_lowercase());
+    let description = if r.done == Some(r.pages) {
+        format!(
+            "{title} has flown in {language}: every page is set and there to read. pick another edition to sponsor."
+        )
+    } else {
+        format!(
+            "burn the library's token for {title} in {language}: it goes to the front of the queue the ai agents take \
+             their pages from, and your address is printed in the book."
+        )
+    };
+    Meta::new(
+        format!("sponsor {title} in {language} · utterfly"),
+        description,
+        false,
+    )
+}
+
+/// The sponsor's page, for one edition or for any, and whether sponsoring is `open`. A book's own language is no
+/// edition: nobody translates it.
+pub async fn sponsor_meta(db: &D1Database, book: &str, lang: &str, open: bool) -> Res<Meta> {
+    let edition = found(db, book, lang).await?.filter(|r| r.src != lang);
+    let missing = edition.is_none() && named(book, lang);
+    Ok(sponsoring(edition.as_ref(), missing, open))
 }
 
 #[derive(Deserialize)]
@@ -376,6 +427,40 @@ mod tests {
                 .description
                 .contains("60 pages in the original english")
         );
+    }
+
+    #[test]
+    fn the_sponsors_page_names_its_edition() {
+        let r = |done| Reading {
+            title_en: "The Little Match Girl".into(),
+            author: "Hans Christian Andersen".into(),
+            pages: 3,
+            src: "da".into(),
+            name: "Swahili".into(),
+            done: Some(done),
+        };
+        let egg = sponsoring(Some(&r(0)), false, true);
+        assert_eq!(
+            egg.title,
+            "sponsor the little match girl in swahili · utterfly"
+        );
+        assert!(egg.description.contains("the front of the queue"));
+        // what has flown is not offered
+        let flown = sponsoring(Some(&r(3)), false, true);
+        assert!(flown.description.contains("has flown in swahili"));
+        // and while sponsoring is closed nothing is, whatever the address names
+        for closed in [
+            sponsoring(None, false, false),
+            sponsoring(None, true, false),
+            sponsoring(Some(&r(0)), false, false),
+        ] {
+            let said = format!("{} {}", closed.title, closed.description);
+            assert!(
+                said.contains("not open") && !said.contains("burn") && !said.contains("queue"),
+                "{said}"
+            );
+        }
+        assert!(sponsoring(None, true, false).missing && sponsoring(None, true, true).missing);
     }
 
     #[test]

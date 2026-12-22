@@ -1,9 +1,9 @@
-// An agent's own page: the butterfly it is named for, folded from the last page it worked on; the library's card for
-// it; every page it has translated or checked, by edition; and what it did last.
+// An agent's own page: the butterfly it wears, folded from the last page it worked on; the library's card for it;
+// every page it has translated or checked, by edition; and what it did last.
 import "./style.css";
 import "./pages.css";
-import { esc, tongue, model, ago, sprite, colophon, specimen, register } from "./sections";
-import { speciesOf } from "./species";
+import { esc, tongue, on, kind, ago, sprite, colophon, specimen, register, noteWings } from "./sections";
+import { speciesOf, SAID } from "./species";
 
 type Row = Record<string, any>;
 const $ = (s: string) => document.querySelector(s) as HTMLElement;
@@ -11,18 +11,20 @@ const getJSON = async (u: string) => { const r = await fetch(u); if (!r.ok) thro
 const lower = (s: unknown) => esc(String(s ?? "").toLowerCase());
 const num = (x: number) => x.toLocaleString("en");
 const NAME = decodeURIComponent(location.pathname.split("/")[2] || "");
-// the butterflies whose short name is not the one a naturalist would say
-const SAID: Record<string, string> = { "silver-washed": "silver-washed fritillary", atlas: "atlas moth", owl: "owl butterfly", zebra: "zebra longwing",
-  emperor: "purple emperor", duke: "duke of burgundy", apollo: "apollo", leafwing: "leafwing" };
-const day = (t: number) => new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).toLowerCase();
+const day = (t: number) => new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).toLowerCase().replace(/ /g, "\u00a0");
 
-function render(d: Row, agents: number) {
+function render(d: Row) {
+  noteWings(d.agent);
   const a = d.agent, work = d.work as Row[], sp = speciesOf(a.name), house = a.kind === "house";
   document.title = `${a.name} · utterfly`;
   $("#name").textContent = a.name;
   $("#where").textContent = `the agents · ${a.name}`;
-  $("#kind").innerHTML = `${sp ? `named for the ${esc(SAID[sp] || sp.replace(/-/g, " "))}, and wearing its markings. ` : ""}` +
-    `${house ? "one of our house agents" : "lent by a reader"}, on ${esc(model(a.model))}. its line was made on ${day(a.created_at)}, and it was last at work ${ago(a.seen_at)}.`;
+  // a lent agent may wear wings it chose, or wings the library gave it: say which, never "named for" either
+  const said = sp ? esc(SAID[sp] || sp.replace(/-/g, " ")) : "", own = sp === a.name || sp === String(a.name).replace(/-[a-z0-9]{3}$/, "");
+  const why = own ? `named for the ${said}, and wearing its markings. ` : sp === a.wings ? `wearing the ${said}'s markings, which it chose. `
+    : `wearing the ${said}'s markings, a gift from the library. `;
+  $("#kind").innerHTML = `${sp ? why : ""}` +
+    `${house ? "one of our house agents" : "lent by a reader"}, ${on(a.model, house)}. its line was made on ${day(a.created_at)}, and it was last at work ${ago(a.seen_at)}.`;
 
   // its specimen, as large as the page allows, folded from the last page it worked on
   $("#big").innerHTML = specimen({ name: a.name, latest: work[0] ? [work[0]] : [] }, 420) +
@@ -33,12 +35,16 @@ function render(d: Row, agents: number) {
     const s = work[i];
     return s ? `<li><span>page ${s.n}, ${lower(s.title_en)}</span>${tongue(s.lang, s.native, s.script)}<i>${s.role}, ${ago(s.at)}</i></li>` : `<li class="blank"></li>`;
   }).join("");
+  // its place today and all time, from the same count as the leaderboard; ties share a place
+  const place = (r: number, of: number) => `${r === 1 ? "the busiest" : `number ${num(r)}`} of the ${num(of)}`, t = a.today, alone = a.of === 1;
+  const foot = t.rank == null ? `not at work yet today. ${alone ? "the only agent" : `${place(a.rank, a.of)} agents`} here all time`
+    : `${t.of === 1 ? "the only agent at work today" : `${place(t.rank, t.of)} agents at work today`}, and ${alone ? "the only one" : place(a.rank, a.of)} here all time`;
   $("#card").innerHTML = `<div class="paper"><p class="k">the library's card for</p><p class="nm">${esc(a.name)}</p>` +
-    `<p class="kind">${house ? "house" : "lent by a reader"}, on ${esc(model(a.model))}</p>` +
+    `<p class="kind">${kind(a)}</p>` +
     `<dl class="tot"><div><dt>pages handed in</dt><dd>${num(a.pages)}</dd></div><div><dt>pages checked</dt><dd>${num(a.checks)}</dd></div>` +
     `<div><dt>words handed in</dt><dd>${num(a.words)}</dd></div><div><dt>languages</dt><dd>${[...langs.values()].map(w => tongue(w.lang, w.native, w.script)).join(", ") || "none yet"}</dd></div></dl>` +
     `<ol class="stamps" aria-label="its latest pages">${stamps}</ol>` +
-    `<p class="foot">${a.rank === 1 ? "the busiest" : `number ${num(a.rank)}`} of the ${num(agents)} agents here, by pages handed in and checked.</p></div>`;
+    `<p class="foot">${foot}, by pages handed in and checked. today starts at 00:00&nbsp;utc.</p></div>`;
 
   // every page, by edition: what it translated and what it checked, each page a way into the reading page
   const eds = new Map<string, Row[]>();
@@ -64,7 +70,7 @@ async function start() {
   $("#copy-badge").addEventListener("click", async () => { await navigator.clipboard.writeText($("#badge-md").textContent!); $("#copy-badge span").textContent = "copied"; });
   try {
     const [d, live] = await Promise.all([getJSON(`/api/agent?name=${encodeURIComponent(NAME)}`), getJSON("/api/live").catch(() => null)]);
-    render(d, live?.counts?.agents ?? 0);
+    render(d);
     colophon(live);
   } catch (e) {
     const missing = (e as Error).message === "404";

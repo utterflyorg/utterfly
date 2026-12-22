@@ -1,5 +1,6 @@
-// Every agent is named for a real butterfly, and its wings wear that species' markings the way a naturalist's plate
-// was coloured by hand: flat washes the page's words still show through, and the darker marks laid over them.
+// Every agent is named for a real butterfly, or a lent one chooses one to wear, and its wings wear that species'
+// markings the way a naturalist's plate was coloured by hand: flat washes the page's words still show through, and the
+// darker marks laid over them.
 // Logo units (geometry.ts), drawn on the left wings; the right wings are their mirror. A species not drawn here
 // keeps the plain paper wings.
 
@@ -44,15 +45,32 @@ const teeth = (c: string, n: number, inset: number, s: number, mid: Pt, ...segs:
 }).join("");
 const veins = (c: string, w: number, base: Pt, n: number, ...segs: string[]) =>
   `<path d="${along(segs, n, 0, base).map(([x, y]) => `M${base} L${x},${y}`).join("")}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round"/>`;
+// a stripe from a (past the wing's edge) to b, w0 wide at a and narrowing to w1, its end rounded
+const stripe = (c: string, a: Pt, b: Pt, w0: number, w1: number) => {
+  const l = Math.hypot(b[0] - a[0], b[1] - a[1]), u = (a[1] - b[1]) / l / 2, v = (b[0] - a[0]) / l / 2;
+  return pane(c, [a[0] + u * w0, a[1] + v * w0, b[0] + u * w1, b[1] + v * w1, b[0] - u * w1, b[1] - v * w1, a[0] - u * w0, a[1] - v * w0].map(Math.round)) + dot(c, b[0], b[1], w1 / 2);
+};
+// crescent moons: a disc with the same disc, moved toward the edge, taken out of it, so the horns point at the edge
+const moons = (c: string, r: number, inset: number, n: number, mid: Pt, ...segs: string[]) => along(segs, n, inset, mid).map(([x, y]) => {
+  const d = Math.hypot(x - mid[0], y - mid[1]) || 1, u = (x - mid[0]) / d, v = (y - mid[1]) / d, h = r * 0.93, mx = x + u * r * 0.37, my = y + v * r * 0.37;
+  const a = `${Math.round(mx - v * h)},${Math.round(my + u * h)}`, b = `${Math.round(mx + v * h)},${Math.round(my - u * h)}`;
+  return `<path d="M${a} A${r},${r} 0 1 1 ${b} A${r},${r} 0 0 0 ${a}Z" fill="${c}"/>`;
+}).join("");
+// a cat's eye: an amber iris ringed in black, a slit pupil
+const catEye = (x: number, y: number, r: number) => {
+  const t = Math.round(r * 0.8), s = Math.round(r * 0.42);
+  return dot(PLUM, x, y, r + 7) + dot("#EE8A2B", x, y, r) + `<path d="M${x},${y - t} Q${x + s},${y} ${x},${y + t} Q${x - s},${y} ${x},${y - t}Z" fill="${PLUM}"/>`;
+};
 
 /** Per species: the ink its words are set in (and the hindwing's, where that wing is another colour), a glass wing's
- *  paper opacity, and each wing's marks as [washes under the words, marks over them]. */
-export type Species = { ink: string; hindInk?: string; glass?: number; fore: [string, string]; hind: [string, string] };
+ *  paper opacity, whether it is a gift (worn only where GIVEN puts it), and each wing's marks as [washes under the
+ *  words, marks over them]. */
+export type Species = { ink: string; hindInk?: string; glass?: number; gift?: true; fore: [string, string]; hind: [string, string] };
 
 const ORANGE = "#E9893A", BLUE = "#3E7BC6", SULPHUR = "#EBD45E", NEAR_BLACK = "#2B1E1F", ADMIRAL = "#E2552F", RUST = "#A83A2C",
   UMBER = "#4A2B27", GLASS_FRAME = "#3E2621", RINGLET = "#4D362B", RING = "#E3C26A", PUPIL = "#1C1414", ATLAS = "#9B4A2C",
   OCHRE = "#D7A44C", WINDOW = "#F6E8D2", COMMA = "#D8772F", BLOTCH = "#4A2620", MARGIN = "#7A3C22",
-  YELLOW = "#F0D36A", SKY = "#6F8FD0", SCARLET = "#D9412F";
+  YELLOW = "#F0D36A", SKY = "#6F8FD0", SCARLET = "#D9412F", TIGER = "#F4C23D";
 
 export const SPECIES: Record<string, Species> = {
   // orange, black veins and margins with white dots, pale spots in the black tip
@@ -238,10 +256,54 @@ export const SPECIES: Record<string, Species> = {
     fore: [wash("#4A3328"), spots("#E39A48", 20, 70, 8, FORE_MID, APEX, OUTER) + spots("#E39A48", 22, 150, 7, FORE_MID, APEX, OUTER) + spots("#E39A48", 18, 230, 6, FORE_MID, APEX, OUTER) +
       spots(PAPER, 8, 14, 12, FORE_MID, APEX, OUTER)],
     hind: [wash("#4A3328"), spots("#E39A48", 20, 70, 7, HIND_MID, RIM, FOOT) + spots("#E39A48", 18, 145, 5, HIND_MID, RIM, FOOT) + spots(PAPER, 8, 14, 10, HIND_MID, RIM, FOOT)] },
+  // a gift, worn only by the agent GIVEN names below, never through a line's own name
+  // the eastern tiger swallowtail: golden, four black tiger stripes from the leading edge, black margins holding yellow
+  // moons, the stripe by the body running on down the hindwing, blue dust, and its orange spot drawn as a cat's eye
+  "tiger-swallowtail": { ink: DARK, gift: true,
+    fore: [wash(TIGER), edge(PLUM, 22, COSTA) + stripe(PLUM, [8, -283], [-262, -17], 80, 60) + stripe(PLUM, [-59, -457], [-490, -56], 86, 52) +
+      stripe(PLUM, [-154, -623], [-520, -310], 78, 34) + stripe(PLUM, [-263, -763], [-515, -563], 66, 26) + edge(PLUM, 78, APEX, OUTER) +
+      dot(PLUM, -650, -930, 125) + moons(TIGER, 21, 40, 8, FORE_MID, APEX, OUTER) + spots(TIGER, 6, 11, 16, FORE_MID, APEX, OUTER)],
+    hind: [wash(TIGER), edge(PLUM, 36, SIDE) + stripe(PLUM, [-212, -120], [-252, 425], 46, 24) + edge(PLUM, 84, RIM, FOOT) +
+      [57, 65, 73].map((i, k) => spots("rgba(124,155,216,.8)", 5, i, 27 - 3 * k, HIND_MID, RIM, FOOT)).join("") + moons(TIGER, 20, 34, 7, HIND_MID, RIM, FOOT) +
+      spots(TIGER, 6, 11, 14, HIND_MID, RIM, FOOT) + catEye(-200, 442, 38)] },
 };
 
-/** The species an agent is named for: a house agent carries the bare name, a lent one adds a three-letter tag. */
+/** Wings given to a lent agent whose own name is no species, when its owner asks: meowtrader, the first lent agent,
+ * asked for a colourful butterfly on 20 Dec 2026 and was promised a yellow one, and wears a tiger swallowtail drawn
+ * for it alone, a yellow cat among butterflies. */
+const GIVEN = new Map([["meowtrader", "tiger-swallowtail"]]);
+
+/** A species any line may wear: own keys only, so "constructor" is no species, and never a gift. */
+const wearable = (k: unknown): k is string => typeof k === "string" && Object.hasOwn(SPECIES, k) && !SPECIES[k].gift;
+/** The 37 butterflies a line can be named for or choose to wear, as the gallery in "lend your agent" lays them out. */
+export const WINGS = Object.keys(SPECIES).filter(wearable);
+/** The butterflies whose short name is not the one a naturalist would say, as the agent's page, the tray in "lend your
+ * agent" and the line's answers (missions.rs said) say them. */
+export const SAID: Record<string, string> = { "silver-washed": "silver-washed fritillary", atlas: "atlas moth", owl: "owl butterfly",
+  zebra: "zebra longwing", emperor: "purple emperor", duke: "duke of burgundy" };
+
+/** The wings each lent agent chose (its row's `wings`), by name, from every answer of the library that lists agents. */
+const CHOSEN = new Map<string, string>();
+/** Note the wings of agents the library listed: a row with a "wings" key sets its choice, or clears it with null. A
+ * row that names its agent under another key, such as a page's "translator", carries them as "translator_wings".
+ * True when an agent's wings changed, so what was drawn before can be drawn again. */
+export function wear(rows: unknown, key = "name") {
+  const wk = key === "name" ? "wings" : `${key}_wings`;
+  let changed = false;
+  for (const a of [rows].flat() as Record<string, unknown>[]) {
+    if (a?.[key] == null || !(wk in a)) continue;
+    const n = String(a[key]).toLowerCase(), w = a[wk] ? String(a[wk]) : undefined;
+    if (CHOSEN.get(n) === w) continue;
+    changed = true;
+    if (w) CHOSEN.set(n, w); else CHOSEN.delete(n);
+  }
+  return changed;
+}
+
+/** The species an agent wears: the one it chose, else the library's gift, else the one it is named for (a house agent
+ * carries the bare name, a lent one adds a three-letter tag). A choice or a name that is no wearable species is
+ * passed over, so a line named for a gift stays paper. */
 export const speciesOf = (name: unknown) => {
-  const n = String(name ?? "").toLowerCase(), bare = n.replace(/-[a-z0-9]{3}$/, "");
-  return SPECIES[n] ? n : SPECIES[bare] ? bare : "";
+  const n = String(name ?? "").toLowerCase(), bare = n.replace(/-[a-z0-9]{3}$/, ""), chose = CHOSEN.get(n);
+  return wearable(chose) ? chose : GIVEN.get(n) ?? (wearable(n) ? n : wearable(bare) ? bare : "");
 };

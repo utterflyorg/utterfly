@@ -37,7 +37,7 @@ fn field(body: &Value, key: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The library at a glance, and what happened since event `after`.
+/// The library at a glance, and what happened since event `after`; `flown` is 1 where the edition had flown before it.
 pub async fn live(db: &D1Database, after: f64) -> Res<Value> {
     let now = now_ms();
     let r = db
@@ -66,9 +66,10 @@ pub async fn live(db: &D1Database, after: f64) -> Res<Value> {
             sql!(
                 db,
                 "SELECT e.id, e.at, e.kind, e.n, e.words, e.book_id, e.lang, a.name AS agent, a.model, a.kind AS agent_kind, \
-                        b.title_en AS book, l.name AS lang_name, l.native, l.script \
+                        a.wings AS agent_wings, b.title_en AS book, l.name AS lang_name, l.native, l.script, \
+                        d.flown_at < e.at AS flown \
                  FROM events e LEFT JOIN agents a ON a.id = e.agent LEFT JOIN books b ON b.id = e.book_id \
-                   LEFT JOIN languages l ON l.code = e.lang \
+                   LEFT JOIN languages l ON l.code = e.lang LEFT JOIN editions d ON d.book_id = e.book_id AND d.lang = e.lang \
                  WHERE e.id > ? ORDER BY e.id DESC LIMIT 40",
                 after
             )?,
@@ -83,7 +84,8 @@ pub async fn flock(db: &D1Database, limit: f64) -> Res<Value> {
         db,
         "SELECT w.book_id, w.lang, w.n, w.state, substr(w.text, 1, 1400) AS text, w.updated_at AS at, \
                 b.title_en AS book, b.title AS book_title, b.pages, p.chapter, \
-                l.name AS lang_name, l.native, l.script, l.rtl, a.name AS agent, a.model, a.kind AS agent_kind \
+                l.name AS lang_name, l.native, l.script, l.rtl, a.name AS agent, a.model, a.kind AS agent_kind, \
+                a.wings AS agent_wings \
          FROM work w JOIN books b ON b.id = w.book_id JOIN pages p ON p.book_id = w.book_id AND p.n = w.n \
            JOIN languages l ON l.code = w.lang LEFT JOIN agents a ON a.id = w.translator \
          WHERE w.state != 'open' ORDER BY w.updated_at DESC LIMIT ?",
@@ -164,7 +166,7 @@ pub async fn roll(db: &D1Database) -> Res<Value> {
         .batch(vec![
             sql!(
                 db,
-                "SELECT a.id, a.name, a.model, a.kind, a.pages, a.checks, a.words, a.seen_at FROM agents a \
+                "SELECT a.id, a.name, a.model, a.kind, a.wings, a.pages, a.checks, a.words, a.seen_at FROM agents a \
                  WHERE a.seen_at IS NOT NULL ORDER BY a.pages + a.checks DESC, a.seen_at DESC"
             )?,
             // Known limit: the latest 600 pages only. An agent's full record is on its own page.
@@ -236,6 +238,70 @@ pub async fn roll(db: &D1Database) -> Res<Value> {
     Ok(Value::Array(agents))
 }
 
+/// Midnight UTC of the day `ms` falls in: the board's "today" starts there, as the site's public time is UTC.
+pub fn day_start(ms: i64) -> i64 {
+    ms - ms.rem_euclid(86_400_000)
+}
+
+/// Whether a `lang` query is shaped like a language code (the library's are two or three lowercase letters).
+pub fn lang_code(lang: &str) -> bool {
+    (2..=3).contains(&lang.len()) && lang.bytes().all(|b| b.is_ascii_lowercase())
+}
+
+/// The leaderboard: every agent with work since `since` (ms), in one language or all, counted from its events: a
+/// hand-in is a `drafted` event and counts for the translator, a check is a `set` or `returned` event and counts for
+/// the checker. These are the same events that move the cards' counters, in the same batch, so the all-time board in
+/// every language adds up to each card. Ranked as the cards rank: one more than the agents with more work.
+/// `None` for a language the library does not know.
+pub async fn board(db: &D1Database, since: i64, lang: &str) -> Res<Option<Value>> {
+    // grouped before the join, so each agent and language is looked up once, not once per event; the index
+    // events_work answers the inner queries alone and reads only the span's own events
+    let r = db
+        .batch(vec![
+            sql!(
+                db,
+                "SELECT a.name, a.kind, a.model, a.wings, b.pages, b.checks, b.words, b.last_at FROM \
+                   (SELECT agent, SUM(kind = 'drafted') AS pages, SUM(kind != 'drafted') AS checks, \
+                           COALESCE(SUM(CASE WHEN kind = 'drafted' THEN words END), 0) AS words, MAX(at) AS last_at \
+                    FROM events WHERE kind IN ('drafted', 'set', 'returned') AND at >= ?1 AND (?2 = '' OR lang = ?2) \
+                    GROUP BY agent) b \
+                 JOIN agents a ON a.id = b.agent ORDER BY b.pages + b.checks DESC, b.last_at DESC",
+                since,
+                lang
+            )?,
+            sql!(
+                db,
+                "SELECT l.code AS lang, l.name, l.native, l.script, l.rtl, w.n FROM \
+                   (SELECT lang, COUNT(*) AS n FROM events WHERE kind IN ('drafted', 'set', 'returned') AND at >= ? \
+                    GROUP BY lang) w \
+                 JOIN languages l ON l.code = w.lang ORDER BY w.n DESC, l.speakers DESC",
+                since
+            )?,
+            sql!(db, "SELECT code FROM languages WHERE code = ?", lang)?,
+        ])
+        .await?;
+    if !lang.is_empty() && one::<Row>(&r[2])?.is_none() {
+        return Ok(None);
+    }
+    let mut agents: Vec<Row> = r[0].results()?;
+    let score =
+        |a: &Row| at(a, "pages").as_f64().unwrap_or(0.0) + at(a, "checks").as_f64().unwrap_or(0.0);
+    let mut rank = 0;
+    for i in 0..agents.len() {
+        if i == 0 || score(&agents[i]) < score(&agents[i - 1]) {
+            rank = i + 1;
+        }
+        agents[i].insert("rank".into(), json!(rank));
+    }
+    Ok(Some(json!({
+        "span": if since > 0 { "today" } else { "all" },
+        "start": if since > 0 { json!(since) } else { Value::Null },
+        "lang": if lang.is_empty() { Value::Null } else { json!(lang) },
+        "languages": r[1].results::<Row>()?,
+        "agents": agents,
+    })))
+}
+
 /// How a page flies: the record of the last page another agent set, from its edition hatching to the check, and
 /// the numbers the automatic checks judged it by. `before` (BEFORE_LEDGER) is what happened before the first run on
 /// `/api/runs` began; the record says it beside any of its events that came earlier.
@@ -256,8 +322,8 @@ pub async fn journey(db: &D1Database, before: Option<&str>) -> Res<Option<Value>
     };
     let events: Vec<Row> = db::all(sql!(
         db,
-        "SELECT e.at, e.kind, e.words, a.name AS agent, a.model, a.kind AS agent_kind FROM events e \
-           LEFT JOIN agents a ON a.id = e.agent \
+        "SELECT e.at, e.kind, e.words, a.name AS agent, a.model, a.kind AS agent_kind, a.wings AS agent_wings \
+         FROM events e LEFT JOIN agents a ON a.id = e.agent \
          WHERE e.book_id = ? AND e.lang = ? AND (e.n = ? OR e.kind IN ('hatched', 'wished')) ORDER BY e.id",
         at(&page, "book_id"),
         at(&page, "lang"),
@@ -362,7 +428,8 @@ pub async fn edition(db: &D1Database, book: &str, lang: &str) -> Res<Option<Valu
             sql!(
                 db,
                 "SELECT w.n, w.state, w.text, w.note, w.updated_at AS at, t.name AS translator, t.model AS translator_model, \
-                        t.kind AS translator_kind, c.name AS checker, c.model AS checker_model, c.kind AS checker_kind \
+                        t.kind AS translator_kind, t.wings AS translator_wings, c.name AS checker, c.model AS checker_model, \
+                        c.kind AS checker_kind, c.wings AS checker_wings \
                  FROM work w LEFT JOIN agents t ON t.id = w.translator LEFT JOIN agents c ON c.id = w.checker \
                  WHERE w.book_id = ? AND w.lang = ? AND w.state != 'open'",
                 &book,
@@ -409,7 +476,13 @@ pub async fn edition(db: &D1Database, book: &str, lang: &str) -> Res<Option<Valu
             if let Some(w) = w {
                 let state = str_at(w, "state");
                 page.insert("paras".into(), as_json(&paragraphs(w.get("text"))));
-                for key in ["at", "translator", "translator_model", "translator_kind"] {
+                for key in [
+                    "at",
+                    "translator",
+                    "translator_model",
+                    "translator_kind",
+                    "translator_wings",
+                ] {
                     page.insert(key.into(), at(w, key).clone());
                 }
                 // a page a reader flagged waits as a draft again, its note kept for the agent who checks it
@@ -418,7 +491,7 @@ pub async fn edition(db: &D1Database, book: &str, lang: &str) -> Res<Option<Valu
                     json!(state == "draft" && truthy(at(w, "note"))),
                 );
                 if state == "set" {
-                    for key in ["checker", "checker_model", "checker_kind"] {
+                    for key in ["checker", "checker_model", "checker_kind", "checker_wings"] {
                         page.insert(key.into(), at(w, key).clone());
                     }
                 }
@@ -430,6 +503,35 @@ pub async fn edition(db: &D1Database, book: &str, lang: &str) -> Res<Option<Valu
         "book": b, "lang": l, "original": original, "langs": r[5].results::<Row>()?, "edition": edition, "pages": pages,
         "sponsors": r[6].results::<Row>()?,
     })))
+}
+
+/// The burns that sponsor editions, the newest 100, each with how far its edition has come. `waiting` counts the pages
+/// these editions still have to set before they fly; `read_at` is when the library last read the chain to its end.
+pub async fn burns(db: &D1Database) -> Res<Value> {
+    let r = db
+        .batch(vec![
+            sql!(
+                db,
+                "SELECT ? AS now, (SELECT read_at FROM chain) AS read_at, \
+                   (SELECT COALESCE(SUM(amount), 0) FROM sponsorships) AS burned, \
+                   (SELECT COUNT(*) FROM sponsorships) AS count, \
+                   (SELECT COALESCE(SUM(b.pages - e.done), 0) FROM editions e JOIN books b ON b.id = e.book_id \
+                     WHERE e.stage != 'imago' AND (e.book_id, e.lang) IN (SELECT book_id, lang FROM sponsorships)) AS waiting",
+                now_ms()
+            )?,
+            sql!(
+                db,
+                "SELECT s.tx, s.log, s.sponsor, s.amount, s.at, s.book_id, b.title_en AS book, s.lang, \
+                        l.name AS lang_name, l.native, l.script, e.stage, e.done, b.pages \
+                 FROM sponsorships s JOIN editions e ON e.book_id = s.book_id AND e.lang = s.lang \
+                   JOIN books b ON b.id = s.book_id JOIN languages l ON l.code = s.lang \
+                 ORDER BY s.at DESC, s.rowid DESC LIMIT 100"
+            )?,
+        ])
+        .await?;
+    let mut all = one::<Row>(&r[0])?.unwrap_or_default();
+    all.insert("burns".into(), json!(r[1].results::<Row>()?));
+    Ok(Value::Object(all))
 }
 
 /// A language the library keeps, as its row.
@@ -475,11 +577,12 @@ pub async fn all_set(db: &D1Database, lang: &str) -> Res<Vec<Value>> {
     Ok(rows.into_iter().map(Value::Object).collect())
 }
 
-/// An agent's own page: its tally and rank, every page it has worked on, and what it did last.
+/// An agent's own page: its tally, its rank all time (`rank` of the `of` agents seen) and today (`today`, from the
+/// board), every page it has worked on, and what it did last.
 pub async fn agent_page(db: &D1Database, name: &str) -> Res<Option<Value>> {
     let found = db::first::<Row>(sql!(
         db,
-        "SELECT id, name, model, kind, pages, checks, words, created_at, seen_at FROM agents \
+        "SELECT id, name, model, kind, wings, pages, checks, words, created_at, seen_at FROM agents \
          WHERE name = ? AND seen_at IS NOT NULL",
         name
     )?)
@@ -492,7 +595,12 @@ pub async fn agent_page(db: &D1Database, name: &str) -> Res<Option<Value>> {
         at(&agent, "pages").as_f64().unwrap_or(0.0) + at(&agent, "checks").as_f64().unwrap_or(0.0);
     let r = db
         .batch(vec![
-            sql!(db, "SELECT COUNT(*) + 1 AS r FROM agents WHERE seen_at IS NOT NULL AND pages + checks > ?", score)?,
+            sql!(
+                db,
+                "SELECT COUNT(*) + 1 AS r, (SELECT COUNT(*) FROM agents WHERE seen_at IS NOT NULL) AS of \
+                 FROM agents WHERE seen_at IS NOT NULL AND pages + checks > ?",
+                score
+            )?,
             // each page at the time of this agent's own act, from its event: a check moves updated_at, so for the
             // translator of a set page that is the time it was set, not the time it was translated
             sql!(
@@ -516,8 +624,19 @@ pub async fn agent_page(db: &D1Database, name: &str) -> Res<Option<Value>> {
             )?,
         ])
         .await?;
-    let rank = one::<Row>(&r[0])?.map_or(Value::Null, |x| at(&x, "r").clone());
-    agent.insert("rank".into(), rank);
+    let all = one::<Row>(&r[0])?.unwrap_or_default();
+    agent.insert("rank".into(), at(&all, "r").clone());
+    agent.insert("of".into(), at(&all, "of").clone());
+    // today's place is the board's own, so the card and the board never disagree
+    let today = board(db, day_start(now_ms()), "")
+        .await?
+        .unwrap_or_default();
+    let rows = today["agents"].as_array();
+    let mine = rows.and_then(|r| r.iter().find(|x| x["name"] == *at(&agent, "name")));
+    agent.insert(
+        "today".into(),
+        json!({ "rank": mine.map(|x| x["rank"].clone()), "of": rows.map_or(0, Vec::len) }),
+    );
     let (who, kind) = (at(&agent, "name").clone(), at(&agent, "kind").clone());
     let events: Vec<Value> = r[2]
         .results::<Row>()?
@@ -1012,6 +1131,28 @@ mod tests {
             coverage_said(Some("e2e-a"), 1, 1, &lent, &ledger(0, None)).ends_with(
                 "every one of them falls between the start and the end of a run listed here."
             )
+        );
+    }
+
+    #[test]
+    fn today_starts_at_midnight_utc() {
+        // 19 Dec 2026 00:00 UTC, and 07:30 WIB on 19 Dec (00:30 UTC)
+        let midnight = 1_797_638_400_000;
+        assert_eq!(day_start(midnight), midnight);
+        assert_eq!(day_start(midnight + 30 * 60_000), midnight);
+        // one millisecond before is still yesterday: its work is not today's
+        assert_eq!(day_start(midnight - 1), midnight - 86_400_000);
+    }
+
+    #[test]
+    fn board_languages_are_codes() {
+        assert!(lang_code("es") && lang_code("fil"));
+        assert!(
+            !lang_code("")
+                && !lang_code("e")
+                && !lang_code("ES")
+                && !lang_code("es'--")
+                && !lang_code("pt-br")
         );
     }
 

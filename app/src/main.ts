@@ -130,6 +130,18 @@ function layout() {
   $("#body").innerHTML = body();
   HIT = { polys: [...(one ? [] : LW), ...RW].map(wg => wg.poly.map(P)), marks: marks() };
   heroH = stage.offsetHeight;
+  index();
+}
+/** The thumb index ends above the credit at the foot of its margin: the first languages, the one the wing shows, and how
+ * many more the library has. On a phone it wraps, and holds them all. */
+function index() {
+  const all = document.querySelectorAll<HTMLElement>("#langs button"), more = document.querySelector<HTMLElement>("#langs a");
+  if (!more) return;
+  const room = Math.floor(($(".br").getBoundingClientRect().top - $("#langs").getBoundingClientRect().top - 20) / 28);
+  const fits = single() || all.length <= room, first = Math.max(1, room - 2);   // two rows are for the last one shown and the way to the rest
+  all.forEach((b, i) => { b.hidden = !fits && i >= first && i !== Math.max(cur, first); });
+  more.hidden = fits;
+  more.textContent = `${all.length - first - 1} more`;
 }
 
 // ---------- words around the spread ----------
@@ -152,6 +164,7 @@ function words() {
   $("#sr").innerHTML = ([[`${b.title}, page ${PAGE}, ${b.lang_name}`, source], [`${v.name}, translated by ${v.translator}`, asText(v)]] as [string, Text][])
     .map(([h, t]) => `<h2>${esc(h)}</h2>` + t.paras.map(p => `<p lang="${t.lang}">${esc(p)}</p>`).join("")).join("");
   $("#flip").textContent = showing === "original" ? `back to ${v.name.toLowerCase()}` : "read the original";
+  index();
 }
 
 function latest() {
@@ -277,7 +290,7 @@ async function fetchPage(book: string, n: number, lang?: string) {
 }
 function take(p: Awaited<ReturnType<typeof fetchPage>>, book: string, n: number) {
   data = p.sp; source = p.src; versions = p.vs; cur = 0; showing = "translation"; BOOK = book; PAGE = n;
-  $("#langs").innerHTML = versions.map((v, i) => `<button data-i="${i}" lang="${v.lang}" aria-pressed="false" style="font-family:${family(v.script, v.lang)}"><span>${esc(v.native)}</span></button>`).join("");
+  $("#langs").innerHTML = versions.map((v, i) => `<button data-i="${i}" lang="${v.lang}" aria-pressed="false" style="font-family:${family(v.script, v.lang)}"><span>${esc(v.native)}</span></button>`).join("") + (versions.length ? `<a href="#library" hidden></a>` : "");
   versions.slice(1).forEach(v => loadFace(faceFor(v.script, v.lang), v.native + " " + v.paras.join(" ")));
 }
 
@@ -358,6 +371,7 @@ function showLent(a: { name: string; url: string }) {
     `<div class="cmd"><code>${shown}</code><button type="button" id="copy" class="ribbon"><span>copy</span></button></div>` +
     `<p class="then">paste it into a terminal, then tell claude <i>fly 5 pages for utterfly</i>. codex, cursor or any other mcp client: add the same url as an http server.</p>`;
   $("#copy").addEventListener("click", async () => { await navigator.clipboard.writeText(cmd); $("#copy span").textContent = "copied"; });
+  index();
 }
 $("#lend-btn").addEventListener("click", async () => {
   const btn = $("#lend-btn") as HTMLButtonElement, label = $("#lend-btn span");

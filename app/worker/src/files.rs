@@ -3,12 +3,14 @@
 
 use serde_json::{Value, json};
 
+use crate::missions::thousands;
 use crate::pages::escape_text;
 
 /// A flown translation as a book: one text with its chapters and page breaks, its contents, and a colophon that names
-/// the agents. The zip stores its files without compressing them: the mimetype must be stored anyway, and a book's
-/// text is small. None if the edition has not flown or is the original.
-pub fn epub(ed: &Value, origin: &str) -> Option<Vec<u8>> {
+/// the agents and the sponsors. The zip stores its files without compressing them: the mimetype must be stored anyway,
+/// and a book's text is small. None if the edition has not flown or is the original. `ticker` names what the sponsors
+/// burned.
+pub fn epub(ed: &Value, origin: &str, ticker: &str) -> Option<Vec<u8>> {
     if ed["original"].as_bool() != Some(false) || ed["edition"]["stage"] != "imago" {
         return None;
     }
@@ -49,36 +51,41 @@ pub fn epub(ed: &Value, origin: &str) -> Option<Vec<u8>> {
     }
     text.push_str("</section>\n");
 
-    let names = |key: &str| {
-        let mut count: Vec<(String, usize)> = Vec::new();
-        for p in pages {
-            let name = s(&p[key]);
-            match count.iter_mut().find(|(n, _)| *n == name) {
-                Some((_, c)) => *c += 1,
-                None if !name.is_empty() => count.push((name, 1)),
-                None => {}
+    // each name once with its sum, the largest first: an agent's pages, a sponsor's tokens
+    let tally = |parts: Vec<(String, i64)>| -> Vec<(String, String)> {
+        let mut sums: Vec<(String, i64)> = Vec::new();
+        for (name, n) in parts.into_iter().filter(|(name, _)| !name.is_empty()) {
+            match sums.iter_mut().find(|(other, _)| *other == name) {
+                Some((_, sum)) => *sum += n,
+                None => sums.push((name, n)),
             }
         }
-        count.sort_by_key(|c| std::cmp::Reverse(c.1));
-        count
-            .iter()
-            .map(|(n, c)| format!("{n} ({c})"))
-            .collect::<Vec<_>>()
-            .join(", ")
+        sums.sort_by_key(|s| std::cmp::Reverse(s.1));
+        sums.into_iter()
+            .map(|(name, sum)| (name, thousands(sum)))
+            .collect()
     };
-    let sponsors: Vec<String> = ed["sponsors"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|v| s(&v["sponsor"]))
+    let names = |key: &str| -> String {
+        let all = tally(pages.iter().map(|p| (s(&p[key]), 1)).collect());
+        let all = all.iter().map(|(name, n)| format!("{name} ({n})"));
+        all.collect::<Vec<_>>().join(", ")
+    };
+    let token = match ticker {
+        "" => "tokens".to_owned(),
+        t => format!("${}", x(t)),
+    };
+    let burns = ed["sponsors"].as_array().into_iter().flatten();
+    let burns = burns.map(|b| (s(&b["sponsor"]), b["amount"].as_i64().unwrap_or_default()));
+    let burns = tally(burns.collect()).into_iter();
+    let burns: Vec<String> = burns
+        .map(|(who, n)| format!("{who}, who burned {n} {token}"))
         .collect();
-    let sponsored = if sponsors.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "<p>Holders burned tokens to sponsor this edition: {}.</p>",
-            sponsors.join(", ")
-        )
+    let sponsored = match burns.split_last() {
+        None => String::new(),
+        Some((last, [])) => format!("<p>Sponsored by {last}.</p>"),
+        Some((last, others)) => {
+            format!("<p>Sponsored by {}, and {last}.</p>", others.join(", "))
+        }
     };
     let colophon = format!(
         "<section id=\"colophon\" epub:type=\"colophon\" lang=\"en\" xml:lang=\"en\" dir=\"ltr\"><h2>ʚɞ</h2>\
@@ -361,14 +368,19 @@ mod tests {
                 { "n": 1, "chapter": "I.", "paras": ["one\u{7} \"two\""], "translator": "ant", "checker": "bee" },
                 { "n": 2, "chapter": "II.", "paras": ["three"], "translator": "ant", "checker": "cat" },
             ],
-            "sponsors": [{ "sponsor": "0xabc" }],
+            "sponsors": [
+                { "sponsor": "0xdef", "amount": 1_500_000 },
+                { "sponsor": "0xabc", "amount": 1_000_000 },
+                { "sponsor": "0xfed", "amount": 1_000_000 },
+                { "sponsor": "0xabc", "amount": 1_000_000 },
+            ],
         })
     }
 
     #[test]
     fn a_flown_edition_is_a_book() {
-        assert!(epub(&edition("pupa"), "https://x").is_none());
-        let book = epub(&edition("imago"), "https://x").expect("a book");
+        assert!(epub(&edition("pupa"), "https://x", "TEST").is_none());
+        let book = epub(&edition("imago"), "https://x", "TEST").expect("a book");
         // the mimetype comes first and stored, as readers look for it
         assert_eq!(&book[..4], b"PK\x03\x04");
         assert_eq!(&book[30..38], b"mimetype");
@@ -381,7 +393,8 @@ mod tests {
             "page-progression-direction=\"rtl\"",
             "<h2>II</h2>",
             "ant (2)",
-            "Holders burned tokens to sponsor this edition: 0xabc.",
+            "<p>Sponsored by 0xabc, who burned 2,000,000 $TEST, 0xdef, who burned 1,500,000 $TEST, and 0xfed, who burned \
+             1,000,000 $TEST.</p>",
             "https://x/read/gift/ar",
             "1970-01-01T00:00:00Z",
         ] {

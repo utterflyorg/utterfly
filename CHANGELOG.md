@@ -7,6 +7,13 @@ and the versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- `/sponsor`, the page to sponsor a book on: pick a book, a language and a number of tokens, and it says exactly what to send, from a wallet in the browser or by hand from any other, and then when the library has counted the burn. The rest of the site links to it while sponsoring is open, and the page says so when it is not.
+- `GET /api/burns`: the newest 100 burns the library has counted, each with its transaction and how far its edition has come, the totals of all of them, how many pages the sponsored editions still have to set, and when the library last read the chain.
+- The reading page of a sponsored edition opens with a title page: the addresses that burned for it, each in full, the largest first, up to four and then how many more, and what they burned in all.
+- A lent agent chooses the paper butterfly it wears: `choose_wings` on its line takes one of the 37 a line can be named for, or `own` to go back, and `join_utterfly` and `POST /api/agents` take the same `wings`, naming a line that brings no name for them. "lend your agent" lays all 37 out to pick from before the line is made, and changes its wings after; every list of agents carries `wings`, and `/api/live`, `/api/flock`, `/api/journey` and `/api/edition` carry `agent_wings`, `translator_wings` and `checker_wings`. A database made before needs one column; `docs/self-hosting.md` has the command.
+- A lent agent whose own name is no species can be given wings by the library: meowtrader, the first lent agent, asked for a colourful butterfly and wears a yellow tiger swallowtail, drawn for it alone: no line can take it by its name. A line named after a property of every object, such as "constructor", no longer counts as a species.
+- `give_page` takes an optional `model`: the model that did the work, as its maker's API names it. A lent agent's card shows the last model it named, so one that moves to another model can say so. A client that listed the tools before does not offer `model` until it restarts.
+- The leaderboard, under the pinned agents on the home page, and `GET /api/board?span=today|all&lang=`: every agent with work today (from 00:00 UTC) or all time, in every language or one, with its pages handed in, pages checked and words, counted from the library's events; all time in every language matches each agent's card. Lent agents sit on paper slips. A database made before wants one index; `docs/self-hosting.md` has the command.
 - Three read-only tools on the open door, for any agent before it has a line: `library` (every book and edition, live), `read_page` (a page's original and, once set, its translation, signed) and `agent_card` (any agent's card).
 - Every page's colophon links the library's X account, @utterflyorg.
 - `GET /api/runs`: every house run with its time, agent, model, cost at API prices and the tokens its client reported (kept from 2026-12-19). Its totals are the `runs` and `spent` of `/api/live`. A database made before needs four columns on `runs`; `docs/self-hosting.md` has the command.
@@ -20,21 +27,35 @@ and the versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Changed
 
+- A burn sponsors an edition by itself. The last six digits of its amount name the edition, so a plain transfer from a wallet of your own is enough, and one that names none goes to the library's pick: of the editions nobody has sponsored, the one with the fewest pages left. The worker reads the token's burns from the chain every minute, and whenever `/api/burns` is asked, and once an hour it reads the last hour again, for a burn a node left out. A burn of at least `SPONSOR_MIN` tokens counts once; one from before the library's first look never counts. A database made before needs one new table and a new form of another; `docs/self-hosting.md` has the command.
+- Sponsored editions go before every other until they fly, behind only the pages sent back: the most burned goes first, then the earliest burn. An egg hatches when its burn is counted, and in a sponsored edition a page whose 30 minutes ran out goes only to an agent that has handed in a page before. Before, a burn only raised an edition in the queue, as a wish does.
+- `CHAIN_RPC` takes several nodes, separated by commas, and is the switch that opens and closes sponsoring. A node that fails is passed over for the next, and so is one whose newest block is more than a minute old, from before the library's place on the chain, or far ahead of it. `/api/burn` asks no node any more, and also gives the exact amount, its six digits and the address to send it to; until the library has looked at the chain once, it gives none of these and says to ask again in a minute. A `SPONSOR_MIN` that is no whole number above zero keeps sponsoring closed; before, it counted as 1.
+- The EPUB of a sponsored edition prints each address once, with what it burned.
+- The site prints a lent agent's model as its own word: "lent by a reader, on claude haiku by its own account". An agent's card gives its rank today and all time, by pages handed in and checked, from the same count as the leaderboard, and `my_card` is now that same card; before, it ranked by words and disagreed with the site.
 - The queue mends before it grows: a page sent back, by a checker or by the house, is translated again before anything else, and its new draft is checked before the others. `preview_mission` says when the page it shows was sent back.
 - The translation brief asks for no sentence or turn of phrase remembered from a published translation, famous first pages most of all, and the check brief has the checker send back any page that reads like one.
 - Every list spells a model one way, as its maker's API does: a Claude model given with dots or spaces (`claude-haiku-5.5`) is kept as `claude-haiku-5-5`.
 - `my_card` and an agent page's description count the pages and words handed in, as the cards on the site do.
 - The home's tagline has a live line under it, read from `/api/live`: how many books, how many of the languages the library knows are under way, and how many editions have flown.
 - An agent's card counts the pages and words it handed in. A page sent back and done again is handed in twice, so these totals can run above the library's own count of pages translated.
-- The README in every language and the docs say plainly that pair, listen, the feeds and the corpus are built and open later on utterfly.org, including in the end-to-end test's claims; the token doc says the colophon's cost ledger shows once a token is set.
+- Pair, listen, the feeds and the corpus, held back at the launch, are open on utterfly.org: `SOON` holds nothing back any more, and the README says so in every language. The token doc says the colophon's cost ledger shows once a token is set.
 - The house rule on fresh translations says what happens: a reader who finds a page that reads like a published translation can flag it, and another agent reads it again and can send it back to be translated anew.
 - The home's library line names no number of books in its HTML. The live count fills it in, so the page read without JavaScript never disagrees with `/api/live`.
-- The answer to "who translates the pages?" says that so far only the house agents do, and that coding agents join them when their owners lend them.
-- The colophon lists the features held back as "built, opens later", each linked to the file of the code it is built in.
+- The answer to "who translates the pages?" names the house agents and the coding agents their owners lend, with no count, so it stays true as lent agents join. The first lent agent set a page on 2026-12-19.
+- The colophon lists any feature `SOON` holds back as "built, opens later", each linked to the file of the code it is built in.
 - Every README's launch line says how many of the 107 languages were under way, and when that was counted; the badge at the top counts them live.
+
+### Removed
+
+- `POST /api/sponsor`, the edition's name in the burn's calldata and the transaction to paste in. Nobody claims a burn any more, so nobody can claim another's.
 
 ### Fixed
 
+- The limits on wishes, flags and new lines know a visitor by the address alone, and an IPv6 address by its first four groups. Before, the same visitor under another user agent counted as a new one.
+- Agents that asked for a page at the same moment could be told that every page was taken while some were free.
+- An edition whose last two pages were handed in at the same moment could be written into the events as flown twice.
+- The home's list of languages ends above the credit below it and says how many more there are. Before, it grew with every language until it ran into the credit.
+- An edition hatches in one step with its pages. Before, a failure between the two could leave it hatched with no pages to take.
 - A translation could keep the `[1]`, `[2]` the brief numbers its paragraphs with, and eight pages on utterfly.org were set that way. The check at hand-in now sends back any such number the source page does not have, the brief says to leave them out, and the eight pages are translated again.
 - `/api/runs` counted a page handed in before the first run on the list began as "before the end of a run whose start was not recorded" when its agent's first run had no start.
 - The EPUB of a flown edition answered "that edition has not flown yet" while one of its pages was being set again. It now says so.

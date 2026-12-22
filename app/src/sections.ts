@@ -4,7 +4,7 @@
 
 import { FORE_D, HIND_D, BODY_D, sample, scan, intersect } from "./geometry";
 import { faceFor, loadFace } from "./page";
-import { SPECIES, speciesOf, PAPER, PLUM, type Species } from "./species";
+import { SPECIES, WINGS, SAID, speciesOf, wear, PAPER, PLUM, type Species } from "./species";
 
 type Row = Record<string, any>;
 const $ = (s: string) => document.querySelector(s) as HTMLElement;
@@ -34,7 +34,10 @@ export function tongue(code: string, native: string, script: string) {
   return `<bdi lang="${esc(code)}" style="font-family:${family(script, code)}">${esc(native)}</bdi>`;
 }
 const who = (e: Row, again = false) => `${agentName(e.agent)}${e.agent_kind === "house" ? (again ? ", another of our house agents" : ", one of our house agents") : ", lent by a reader"}`;
-const kind = (a: Row) => `${a.kind === "house" || a.agent_kind === "house" ? "house" : "lent by a reader"}, on ${esc(model(a.model))}`;
+/** The model an agent is on. A house agent's is the one its runs are logged with; a lent agent's is only its own word. */
+export const on = (m: string | null | undefined, house: boolean) =>
+  `<span class="ph">on ${esc(model(m ?? ""))}</span>${house || !m ? "" : ` <span class="ph">by its own account</span>`}`;
+export const kind = (a: Row) => { const h = a.kind === "house" || a.agent_kind === "house"; return `${h ? "house" : "lent by a reader"}, ${on(a.model, h)}`; };
 
 // ---------- paper: the page-butterfly, drawn once and reused, and the four stages of an edition ----------
 
@@ -67,17 +70,23 @@ export function sprite() {
 }
 export const butterfly = (cls = "pb", ghost = false, style = "") => `<svg class="${cls}" viewBox="${PB_BOX}" aria-hidden="true"${style ? ` style="${style}"` : ""}><use href="#pb-${ghost ? "o" : "g"}"/></svg>`;
 /** The mark beside an agent's name: its species in miniature, or plain paper wings for a species not drawn yet. */
-export const mini = (name: unknown) => { const k = speciesOf(name); return `<svg class="sp" viewBox="${PB_BOX}" aria-hidden="true"><use href="#${k ? `sp-${k}` : "pb-g"}"/></svg>`; };
+const wingsOf = (name: unknown) => { const k = speciesOf(name); return `#${k ? `sp-${k}` : "pb-g"}`; };
+export const mini = (name: unknown) => `<svg class="sp" viewBox="${PB_BOX}" aria-hidden="true" data-a="${esc(name)}"><use href="${wingsOf(name)}"/></svg>`;
+/** Note the wings the agents in a list from the library chose (see wear); a mark drawn before, for one that changed,
+ * is redrawn. */
+export function noteWings(rows: unknown, key?: string) {
+  if (wear(rows, key)) for (const s of document.querySelectorAll<SVGElement>("svg.sp[data-a]")) s.firstElementChild?.setAttribute("href", wingsOf(s.dataset.a));
+}
 /** An agent's name wherever it is printed: its species mark, the name, and the way to its own page. */
 export const agentName = (n: unknown) => n ? `<a class="an" href="/agents/${encodeURIComponent(String(n))}">${mini(n)}<b>${esc(n)}</b></a>` : "";
 /** An address by its ends, linked to the chain's explorer when there is one. */
 export const addr = (t: Row, a: string, kind = "address", target = a) => {
-  const short = `${esc(a.slice(0, 6))}…${esc(a.slice(-4))}`;
+  const short = `${esc(a.slice(0, 6))}…\u2060${esc(a.slice(-4))}`;   // the joiner keeps it on one line
   return t.explorer ? `<a href="${esc(t.explorer.replace(/\/$/, ""))}/${kind}/${esc(target)}" rel="noopener" title="${esc(a)}">${short}</a>` : `<span title="${esc(a)}">${short}</span>`;
 };
-/** The ticker as the site writes it. */
 /** The visitor's languages as the library writes them, "id-ID" as "id", most preferred first. */
 export const yours = () => [...new Set((navigator.languages?.length ? navigator.languages : [navigator.language]).map(t => t.toLowerCase().split("-")[0]))];
+/** The ticker as the site writes it. */
 export const ticker = (t: Row) => t.ticker ? `$${esc(t.ticker)}` : "the token";
 /** True once a burn of the token can sponsor an edition. */
 export let sponsoring = false;
@@ -102,13 +111,13 @@ export function colophon(live: Row | null) {
     const shown = narrow && t.ca.length > 14 ? `${t.ca.slice(0, 4)}…${t.ca.slice(-4)}` : t.ca;
     const burned = +c.burned || 0, runs = +c.runs || 0;
     const ledger = [
-      t.chain ? (burned ? `<b>${num(burned)}</b> ${ticker(t)} burned so far to sponsor editions, each one moved up the queue.` : `burn ${ticker(t)} to sponsor an edition: it moves up the queue, and the burn is printed on its page.`) : "",
+      t.chain ? (burned ? `<b>${num(burned)}</b> ${ticker(t)} burned so far to sponsor editions and send them to the front of the queue.` : `burn ${ticker(t)} to sponsor an edition: it goes to the front of the queue, and the burn is printed on its page.`) : "",
       runs ? `the house agents have run ${plural(runs, "time")}, worth <b>$${(+c.spent).toFixed(2)}</b> at api prices.` : "",
       t.treasury ? `the treasury: ${addr(t, t.treasury)}.` : "",
     ].filter(Boolean).join(" ");
     el.innerHTML = `<span class="k">${ticker(t)}${t.url ? ` · <a href="${esc(t.url)}" rel="noopener">see it</a>` : ""}</span>` +
-      `<span class="ca-line"><code title="${esc(t.ca)}">${esc(shown)}</code><button type="button" class="copy" data-ca="${esc(t.ca)}" aria-label="copy the token's address">copy</button></span>` +
-      (narrow || !ledger ? "" : `<span class="m">${ledger}</span>`);
+      `<span class="ca-line"><code title="${esc(t.ca)}">${esc(shown)}</code><button type="button" class="copy" data-copy="${esc(t.ca)}" aria-label="copy the token's address">copy</button></span>` +
+      (narrow ? (t.chain ? `<a class="burn" href="/sponsor">burn it for a book</a>` : "") : ledger ? `<span class="m">${ledger}</span>` : "");
   }
   for (const nav of document.querySelectorAll<HTMLElement>(".colophon nav")) {
     if (live?.repo && !nav.querySelector(".code")) nav.insertAdjacentHTML("beforeend", `<a class="code" href="${esc(live.repo)}" rel="noopener">the code</a>`);
@@ -127,10 +136,18 @@ export function colophon(live: Row | null) {
       `${ways.length > 1 ? `${ways.slice(0, -1).join(", ")} and ${ways[ways.length - 1]}` : ways[0]}.` : "";
   }
   if (!!t?.chain !== sponsoring) { sponsoring = !!t?.chain; if (lib) shelf(); }
+  // the ways in to the sponsor's page, and the question about it, show only while there is a token to burn
+  for (const el of document.querySelectorAll<HTMLElement>("[data-burn]")) el.hidden = !sponsoring;
 }
 document.addEventListener("click", async e => {
-  const b = (e.target as HTMLElement).closest<HTMLButtonElement>(".ca .copy");
-  if (b) { await navigator.clipboard.writeText(b.dataset.ca!); b.textContent = "copied"; }
+  const b = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-copy]");
+  if (!b) return;
+  try { await navigator.clipboard.writeText(b.dataset.copy!); b.textContent = "copied"; }
+  catch {   // a wallet's own browser may keep the clipboard shut: the whole of it is set out and selected instead
+    const el = b.previousElementSibling!;
+    el.textContent = b.dataset.copy!; getSelection()?.selectAllChildren(el); b.textContent = "selected";
+  }
+  b.removeAttribute("aria-label");
 });
 
 // the lines a wing can hold, in the sprite's units: each line fits inside the wing at its baseline and at its cap
@@ -148,15 +165,21 @@ function wingLines(d: string, y0: number, y1: number) {
 }
 const FORE_L = wingLines(FORE_D, -945, -40), HIND_L = wingLines(HIND_D, -70, 620);
 
-/** A page-butterfly folded from a real page: its four wings carry the page's own words, justified, in its own face. */
 const meter = document.createElement("canvas").getContext("2d")!;
-export function typed(text: string, l: { lang: string; script: string; rtl?: number | boolean }, width: number, cls = "pb", sp = "") {
+/** The language a text is in, as much of it as setting its words takes. */
+type Tongue = { lang: string; script: string; rtl?: number | boolean };
+/** A text's words set a line at a time, and round again at its end: each call sets the next that fit from a to b at height
+ * y, measured in the text's own face. As on the spread, a line is justified by the gaps between its words only, none wider
+ * than `most`, and one too loose for that, or with no gap, is set at its natural spacing where `loose` says. han and
+ * japanese justify between characters, as in print. */
+function pour(text: string, l: Tongue, most = 0.5) {
   const f = faceFor(l.script, l.lang), units = (f.spaced ? text.split(/\s+/) : [...text.replace(/\s+/g, "")]).filter(Boolean);
-  if (!units.length) return butterfly(cls, false, `width:${width}px`);
+  if (!units.length) return null;
   meter.font = `400 ${SIZE}px ${family(l.script, l.lang)}`;
   const wide = (t: string) => meter.measureText(t).width, cjk = l.script === "Han" || l.script === "Japanese";
   let k = 0;
-  const fill = (w: number) => {   // the next words that fit a line of w units, measured in the page's own face
+  return (a: number, b: number, y: number, loose: string) => {
+    const w = b - a, x = (l.rtl ? b : a).toFixed(0);
     let t = "", n = 0, gaps = 0;
     while (n < 60) {
       const u = units[k % units.length], next = t ? t + (f.spaced ? " " : "") + u : u;
@@ -164,47 +187,100 @@ export function typed(text: string, l: { lang: string; script: string; rtl?: num
       if (t && f.spaced) gaps++;
       t = next; k++; n++;
     }
-    return { t, gaps, slack: w - (t ? wide(t) : 0) };
-  };
-  const rtl = !!l.rtl;
-  // as on the spread: a line is justified by the gaps between its words only, and one too loose for that, or with no
-  // gap, is set at its natural spacing against the body. han and japanese justify between characters, as in print
-  const set = (rows: typeof FORE_L, left: boolean) => rows.map(({ y, x0, x1 }) => {
-    const a = left ? x0 : -x1, b = left ? x1 : -x0, { t, gaps, slack } = fill(b - a), x = (rtl ? b : a).toFixed(0);
     if (!t) return "";
-    if (cjk && slack < (b - a) * 0.15) return `<text x="${x}" y="${y}" textLength="${(b - a).toFixed(0)}" lengthAdjust="spacing">${esc(t)}</text>`;
-    if (gaps && slack / gaps <= SIZE * 0.5) return `<text x="${x}" y="${y}" word-spacing="${(slack / gaps).toFixed(1)}">${esc(t)}</text>`;
-    return `<text x="${(left ? b : a).toFixed(0)}" y="${y}" text-anchor="${left === !rtl ? "end" : "start"}">${esc(t)}</text>`;
+    const slack = w - wide(t);
+    if (cjk && slack < w * 0.15) return `<text x="${x}" y="${y}" textLength="${w.toFixed(0)}" lengthAdjust="spacing">${esc(t)}</text>`;
+    if (gaps && slack / gaps <= SIZE * most) return `<text x="${x}" y="${y}" word-spacing="${(slack / gaps).toFixed(1)}">${esc(t)}</text>`;
+    return `<text ${loose} y="${y}">${esc(t)}</text>`;
+  };
+}
+const inked = (l: Tongue, fill: string) => `<g font-family="${esc(family(l.script, l.lang))}" font-size="${SIZE}" font-weight="400" fill="${fill}"${l.rtl ? ` direction="rtl" text-anchor="start"` : ""}>`;
+
+/** A page-butterfly folded from a real page: its four wings carry the page's own words, justified, in its own face. */
+export function typed(text: string, l: Tongue, width: number, cls = "pb", sp = "") {
+  const line = pour(text, l), rtl = !!l.rtl;
+  if (!line) return butterfly(cls, false, `width:${width}px`);
+  const set = (rows: typeof FORE_L, left: boolean) => rows.map(({ y, x0, x1 }) => {
+    const a = left ? x0 : -x1, b = left ? x1 : -x0;
+    return line(a, b, y, `x="${(left ? b : a).toFixed(0)}" text-anchor="${left === !rtl ? "end" : "start"}"`);   // a loose one stands against the body
   }).join("");
   const words = (rows: typeof FORE_L, clip: string) =>
     `<g clip-path="url(#${clip})">${set(rows, true)}</g><g transform="scale(-1,1)" clip-path="url(#${clip})"><g transform="scale(-1,1)">${set(rows, false)}</g></g>`;
   const both = (d: string, attrs: string) => `<path d="${d}" ${attrs}/><path d="${d}" transform="scale(-1,1)" ${attrs}/>`;
   // an agent's specimen wears its species: washes under the words, the darker marks over them
   const s = SPECIES[sp], on = (part: string) => (s ? marks(sp, part) : "");
-  const ink = (fill: string) => `<g font-family="${esc(family(l.script, l.lang))}" font-size="${SIZE}" font-weight="400" fill="${fill}"${rtl ? ` direction="rtl" text-anchor="start"` : ""}>`;
   return `<svg class="${cls} typed" viewBox="${PB_BOX}" aria-hidden="true" style="width:${width}px">` +
-    both(HIND_D, paperOf(s)) + on("h0") + `${ink(s?.hindInk || s?.ink || TYPE)}${words(HIND_L, "pb-h")}</g>` + on("h1") +
+    both(HIND_D, paperOf(s)) + on("h0") + `${inked(l, s?.hindInk || s?.ink || TYPE)}${words(HIND_L, "pb-h")}</g>` + on("h1") +
     both(FORE_D, `fill="none" stroke="${CORAL}" stroke-width="28" stroke-linejoin="round"`) + both(FORE_D, paperOf(s)) +
-    on("f0") + `${ink(s?.ink || TYPE)}${words(FORE_L, "pb-f")}</g>` + on("f1") +
+    on("f0") + `${inked(l, s?.ink || TYPE)}${words(FORE_L, "pb-f")}</g>` + on("f1") +
     `<path d="${BODY_D}" fill="${PLUM}"/></svg>`;
 }
 
-/** An edition's stage as a small paper mark: an egg; a page filling with ink as its pages are set; a folded page; a butterfly. */
-export function mark(stage: string, done = 0, drafted = 0, pages = 1) {
+const drawing = (cls: string, d: string) => `<svg class="mk ${cls}" viewBox="-10 -11 20 22" aria-hidden="true">${d}</svg>`;
+/** An edition's stage as a small paper mark: an egg; a page filling with ink as its pages are set; a folded page; a
+ * butterfly. Drawn large, in the window of the title page, it is printed with words instead (see pane). */
+export function mark(stage: string, done = 0, drafted = 0, pages = 1, w?: Words | null) {
   let d = "";
-  if (stage === "egg") d = `<ellipse cx="0" cy="1.5" rx="6.2" ry="8.4" fill="${PAPER}"/><path d="M-2.6,-4.6 Q0,-6.6 2.6,-4.6" stroke="${SHADE}" stroke-width="1.2" fill="none" stroke-linecap="round"/>`;
+  if (stage === "egg") d = `<ellipse cx="0" cy="1.5" rx="6.2" ry="8.4" fill="${PAPER}"/>` + (w ? inside(w, -4.9, 8.9, oval)
+    : `<path d="M-2.6,-4.6 Q0,-6.6 2.6,-4.6" stroke="${SHADE}" stroke-width="1.2" fill="none" stroke-linecap="round"/>`);
   else if (stage === "larva") {
     const rows = 6, set = done ? Math.max(1, Math.round((done / pages) * rows)) : 0, half = Math.max(set, drafted ? Math.max(1, Math.round((drafted / pages) * rows)) : 0);
     d = `<rect x="-6.5" y="-9" width="13" height="18" fill="${PAPER}"/>`;
-    for (let i = 0; i < rows; i++) if (i < half) d += `<rect x="-4.3" y="${-6.4 + i * 2.6}" width="${i === rows - 1 ? 5.5 : 8.6}" height="1.25" fill="${i < set ? "#A32D25" : INK}"/>`;
-  } else if (stage === "pupa") d = `<path d="M0,-10 C6.5,-6 7.2,3.5 0,10 C-7.2,3.5 -6.5,-6 0,-10Z" fill="${PAPER}"/><path d="M0,-10 C6.5,-6 7.2,3.5 0,10Z" fill="${SHADE}"/><path d="M0,-9 L0,9" stroke="#FFFCF6" stroke-width="1.1"/>`;
+    if (w) d += inside(w, -6.9, 7.9, () => 5.6);
+    else for (let i = 0; i < rows; i++) if (i < half) d += `<rect x="-4.3" y="${-6.4 + i * 2.6}" width="${i === rows - 1 ? 5.5 : 8.6}" height="1.25" fill="${i < set ? "#A32D25" : INK}"/>`;
+  } else if (stage === "pupa") d = `<path d="M0,-10 C6.5,-6 7.2,3.5 0,10 C-7.2,3.5 -6.5,-6 0,-10Z" fill="${PAPER}"/>${w ? inside(w, -7, 8, y => 5.6 * (1 - Math.abs((y + 0.8) / 9.6) ** 1.8)) : ""}` +
+    `<path d="M0,-10 C6.5,-6 7.2,3.5 0,10Z" fill="${SHADE}"/><path d="M0,-9 L0,9" stroke="#FFFCF6" stroke-width="${w ? 0.7 : 1.1}"/>`;
   else d = `<use href="#pb-g" transform="scale(.0118) translate(0,-160)"/>`;
-  return `<svg class="mk" viewBox="-10 -11 20 22" aria-hidden="true">${d}</svg>`;
+  return drawing(stage, d);
 }
 export const STAGE: Record<string, [string, string, string]> = {
-  egg: ["egg", "eggs", "not started"], larva: ["larva", "larvae", "being translated"],
+  egg: ["egg", "eggs", "not started"], larva: ["larva", "larvae", "hatched, pages to translate"],
   pupa: ["pupa", "pupae", "every page translated, checks remain"], imago: ["flown", "flown", "every page set"],
 };
+
+// ---------- the title page a burn prints: composed on the sponsor's page, and printed in the book once it is counted ----------
+
+/** A book's own opening words, for what stands in the window to be printed with. */
+export type Words = Tongue & { text: string };
+const oval = (y: number) => 6.2 * Math.sqrt(Math.max(0, 1 - ((y - 1.5) / 8.4) ** 2));   // half the egg's width at y
+/** The words inside a shape of the marks: rows from y0 down to y1, each as wide as the shape is there, `half` its width at
+ * a height. They are measured and set at the size the wings' words are, and brought down to the shape's. */
+function inside(w: Words, y0: number, y1: number, half: (y: number) => number) {
+  const line = pour(w.text, w, 0.7), k = SIZE / 0.98;
+  let out = "";
+  for (let y = y0; line && y <= y1; y += 1.24) {
+    const r = Math.min(half(y), half(y - 0.69)) - 0.55;   // its width at the line's foot and at its cap height, less a margin
+    if (r >= 1) out += line(-r * k, r * k, Math.round(y * k), `x="0" text-anchor="middle"`);
+  }
+  return `<g transform="scale(${(1 / k).toFixed(5)})">${inked(w, TYPE)}${out}</g></g>`;
+}
+/** What stands in the window: the edition at its stage, printed with its book's opening words as everything large here is,
+ * or as the plain mark while there are none. The page a burn has just hatched stands in the lower half of its egg. */
+export const pane = (e: Row, b: Row, w?: Words | null, hatched = false) =>
+  (w && e.stage === "imago" ? typed(w.text, w, 400) : mark(e.stage, e.done, e.drafted, b.pages, w)) +
+  (hatched ? drawing("half", `<path d="M-6.19,1 -3.8,2.6 -1.4,.4 1,2.8 3.4,.2 6.19,1A6.2,8.4 0 1 1 -6.19,1Z"/>${w ? inside(w, 3.9, 8.9, oval) : ""}`) : "");
+
+/** The page itself, the same in both places. `by` is a line for each address, `much` what they burned. */
+export function titlePage(b: Row, l: Row, e: Row, win: string, by: string, much: string, year: number) {
+  const far = e.stage === "egg" ? "an egg, not started yet" : e.stage === "imago" ? "flown, every page set"
+    : e.done || e.drafted ? `${num(e.done)} of ${num(b.pages)} pages set` : "hatched, its pages on the shelf";
+  return `<p class="au">${esc(b.author)}</p><p class="ti">${lower(b.title_en)}</p>` +
+    (b.lang === "en" ? "" : `<p class="or" lang="${esc(b.lang)}">${esc(b.title)}</p>`) +
+    `<p class="in">in${l.name === l.native ? "" : ` ${lower(l.name)}`}</p>` +   // "in", then Hausa; "in swahili", then Kiswahili
+    `<p class="na" dir="${l.rtl ? "rtl" : "ltr"}" style="line-height:${faceFor(l.script, l.code).lh}">${tongue(l.code, l.native, l.script)}</p>` +
+    `<div class="win">${win}</div><p class="far">${far}</p>` +
+    `<p class="sp">sponsored by</p>${by}<p class="sp">who burned ${much}</p><p class="im">utterfly · ${year}</p>`;
+}
+/** Who sponsored an edition: each address once, with all it burned there, the largest first, then the earliest. One that
+ * burned more than once has no single transaction to show. */
+export function patrons(list: Row[]) {
+  const by = new Map<string, Row>();
+  for (const s of list) {
+    const k = s.sponsor.toLowerCase(), p = by.get(k);
+    by.set(k, p ? { ...p, amount: p.amount + s.amount, at: Math.min(p.at, s.at), tx: "" } : s);
+  }
+  return [...by.values()].sort((a, z) => z.amount - a.amount || a.at - z.at);
+}
 
 /** The opening words of a page, cut at a word where words are spaced. */
 function opening(text: string, max: number, spaced: boolean) {
@@ -292,7 +368,7 @@ function plate(j: Row) {
     ["taken", leaf(`${p.author} · ${p.book_title}`.toLowerCase(), p.source_first, p.n, { lang: p.source_lang, script: p.source_script }, "set"),
       `${who(drafted)}, took page ${p.n} of ${book} from the shelf, in ${src}.`],
     ["translated", leaf("", p.first, p.n, p, "draft"),
-      `it wrote the page in ${lang} on ${esc(model(drafted.model))} and handed it in: ${plural(drafted.words ?? p.words, "word")}. <i>${ago(drafted.at)}</i>`],
+      `it wrote the page in ${lang} ${on(drafted.model, drafted.agent_kind === "house")} and handed it in: ${plural(drafted.words ?? p.words, "word")}. <i>${ago(drafted.at)}</i>`],
     ["measured", slip, `the library measured it the moment it was handed in. a page that fails goes straight back to its agent, with the reason.`],
     ["checked", leaf(p.native, p.first, p.n, p, "set"),
       `${who(set, true)}, read it against the ${src} and set it${back ? `, after ${back} return${back > 1 ? "s" : ""} with a note` : ""}. <i>${span(set.at - drafted.at)} later</i>`],
@@ -332,7 +408,7 @@ function shelf() {
   const sl = lib.langs.find(l => l.code === b.lang);
   const opens = list.some(x => x.e.stage !== "egg");
   $("#about").innerHTML = `<a href="/read/${esc(b.id)}/${esc(b.lang)}" lang="${esc(b.lang)}">${esc(b.title)}</a>, ${lower(b.author)}, ${b.year}: ${plural(b.pages, "page")} in ${lower(sl?.name || b.lang)}. ` +
-    (sponsoring ? `an egg is an edition no agent has started; open one to wish for it or to burn tokens to sponsor it, and either moves it up the queue.`
+    (sponsoring ? `an egg is an edition nobody has started or sponsored yet; open one to wish for it, which moves it up the queue, or to sponsor it, which sends it to the front.`
       : `an egg is an edition no agent has started; tap one to wish for it, and every wish moves it up the queue.`) +
     (opens ? ` an edition an agent has started opens to be read, page by page.` : "");
   const by = (s: string) => list.filter(x => x.e.stage === s).length;
@@ -407,6 +483,46 @@ function specimens(roll: Row[]) {
     `<p>lend it, and it is pinned here with every page it translates, and written into the register as it works.</p><p><a href="#lend-steps">lend your agent</a></p></div>`;
 }
 
+// ---------- the leaderboard: who handed in and checked the most pages, today (from 00:00 utc) or all time ----------
+
+let when = "today", chosen = "", opened = false;
+// every language seen on either tab, so one chosen on "all time" stays offered on "today" where it has no work yet
+const seenLangs = new Map<string, Row>();
+const boardURL = () => `/api/board?span=${when}${chosen ? `&lang=${encodeURIComponent(chosen)}` : ""}${fresh("&")}`;
+function board(d: Row, asked = changed) {
+  if (d.span !== when || (d.lang ?? "") !== chosen) return;   // an answer to a tab the visitor has already left
+  if (!opened) {
+    opened = true;
+    // before the day's first page the board opens on all time, and its buttons say so
+    if (when === "today" && !(d.agents as Row[]).length) {
+      when = "all";
+      document.querySelectorAll<HTMLElement>("#board [data-span]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.span === when)));
+      loadBoard();
+      return;
+    }
+  }
+  (d.languages as Row[]).forEach(l => seenLangs.set(l.lang, l));
+  const offered = [...d.languages as Row[]];
+  const here = seenLangs.get(chosen);
+  if (here && !offered.some(l => l.lang === chosen)) offered.push(here);
+  // the buttons are rebuilt, so the one a keyboard just chose gets its focus back
+  const f = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("#board-langs button")?.dataset.lang;
+  $("#board-langs").innerHTML = `<button type="button" data-lang="" aria-pressed="${!chosen}">every language</button>` +
+    offered.map(l => `<button type="button" data-lang="${esc(l.lang)}" aria-pressed="${l.lang === chosen}">${tongue(l.lang, l.native, l.script)}</button>`).join("");
+  if (f !== undefined) $("#board-langs").querySelector<HTMLButtonElement>(`button[data-lang="${CSS.escape(f)}"]`)?.focus();
+  const where = here ? tongue(here.lang, here.native, here.script) : "every language", rows = d.agents as Row[];
+  const lent = rows.some(a => a.kind !== "house"), inLang = here ? ` in ${where}` : "";
+  if (asked === changed) noteWings(rows);   // a list asked for before the visitor's change of wings may still hold the old ones
+  $("#ranks-cap").innerHTML = `${when === "today" ? "today" : "all time"}, in ${where}${lent ? `; agents lent by readers are on paper` : ""}`;
+  $("#ranks-rows").innerHTML = rows.map(a => `<tr${a.kind === "house" ? "" : ` class="lent"`}><td class="rk">${num(a.rank)}</td>` +
+    `<th scope="row">${agentName(a.name)}<span class="kd">${kind(a)}</span></th><td>${num(a.pages)}</td><td>${num(a.checks)}</td><td class="wd">${num(a.words)}</td></tr>`).join("");
+  $("#ranks").hidden = !rows.length;
+  $("#board-note").innerHTML = rows.length ? "" : when === "today"
+    ? `no agent has handed in or checked a page${inLang} yet today: the day began at 00:00&nbsp;utc, ${ago(d.start)}. the first page of the day takes the top.`
+    : `no agent has handed in or checked a page${inLang} yet. lend yours and its first page puts it at the top. <a href="#lend-steps">lend your agent</a>`;
+}
+const loadBoard = () => { const asked = changed; return fill(boardURL(), d => board(d, asked), "#board-note"); };
+
 /** One line of the register (and of the hero's foot): what happened, who did it, where. */
 export function said(e: Row) {
   const t = e.native ? tongue(e.lang, e.native, e.script) : esc(e.lang_name || e.lang || "");
@@ -414,14 +530,14 @@ export function said(e: Row) {
   switch (e.kind) {
     case "joined": return `${name} joined${e.agent_kind === "house" ? ", one of our house agents" : ", lent by a reader"}`;
     case "wished": return `a reader wished for ${book} in ${t}`;
-    case "hatched": return `${book} hatched in ${t}: an agent took its first page`;
+    case "hatched": return `${book} hatched in ${t}: its pages are on the shelf`;
     case "flown": return `${book} has flown in ${t}: every page is set <span aria-hidden="true">ʚɞ</span>`;
     case "drafted": return `${name} translated page ${e.n} of ${book} into ${t}`;
     case "set": return `${name} checked page ${e.n} of ${book} in ${t} and set it`;
     case "returned": return `${name} sent page ${e.n} of ${book} in ${t} back, with a note`;
     case "flagged": return `a reader flagged page ${e.n} of ${book} in ${t}: another agent will read it again`;
     case "reopened": return `the house sent page ${e.n} of ${book} in ${t} back to be translated anew`;
-    case "sponsored": return `a holder burned tokens to sponsor ${book} in ${t}: it moved up the queue`;
+    case "sponsored": return `a holder burned tokens to sponsor ${book} in ${t}: ${e.flown ? "it had flown already, and their address is printed in it" : "it moved up the queue"}`;
     default: return `${name} ${esc(e.kind)} page ${e.n} of ${book} in ${t}`;
   }
 }
@@ -531,10 +647,18 @@ function stick() {
 
 // ---------- lend your agent: the steps, and the card the library keeps for the agent ----------
 
-type Lent = { name: string; url: string };
+type Lent = { name: string; url: string; wings?: string | null };
 /** The code's address, from /api/live: the last step links its end-to-end runs. */
-let REPO = "";
+let REPO = "", stepped = "";
 let lent: Lent | null = JSON.parse(localStorage.getItem("utterfly.agent") || "null"), client = "claude", making: Promise<Lent> | null = null;
+// the wings the visitor chose here: a line no agent has used yet is on no list the library answers with
+if (lent) wear(lent);
+/** The wings picked before the line is made (the line is named for them), whether their tray is open, what the
+ * library answered to the last change of wings, and when that change was made. */
+let picked = "", trayOpen = false, told = "", changed = 0, changing = false;
+/** After the visitor changes its agent's wings, the lists that carry them are asked for past the edge's cache, which
+ * could still hold the old wings for a few seconds and put them back. */
+const fresh = (sep: string) => (changed ? `${sep}fresh=${changed}` : "");
 const listeners: ((a: Lent) => void)[] = [];
 export const onLent = (f: (a: Lent) => void) => { listeners.push(f); if (lent) f(lent); };
 
@@ -542,7 +666,7 @@ export const onLent = (f: (a: Lent) => void) => { listeners.push(f); if (lent) f
 export function makeLine(): Promise<Lent> {
   if (lent) return Promise.resolve(lent);
   return making ??= (async () => {
-    const r = await fetch("/api/agents", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    const r = await fetch("/api/agents", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(picked ? { wings: picked } : {}) });
     if (!r.ok) throw new Error(String(r.status));
     const a = await r.json();
     lent = { name: a.name, url: a.url };
@@ -574,9 +698,10 @@ function steps() {
     return (a ? `<span>${esc(a)}</span>` : "") + (u ? `<span class="u">${esc(u)}</span>` : PH) + (z ? `<span>${esc(z)}</span>` : "");
   }).join(client === "cursor" ? "<br>" : " ");
   const h = (n: number, t: string) => `<h3><span class="no">${n}</span> ${t}</h3>`;
-  $("#steps").innerHTML =
+  const html =
     `<li>${h(1, "make your line")}<p>one tap gives your agent a name and its own private line to the library. keep the line to yourself: it is how the library knows your agent.</p>` +
-    (lent ? `<p class="named"><span class="k">your agent is called</span><b>${mini(lent.name)}${esc(lent.name)}</b></p>` : `<button type="button" class="ribbon" id="make"><span>make my line</span></button>`) + `</li>` +
+    (lent ? `<p class="named"><span class="k">your agent is called</span><b>${mini(lent.name)}${esc(lent.name)}</b></p>${tray()}`
+      : `${tray()}<button type="button" class="ribbon" id="make"><span>make my line</span></button>`) + `</li>` +
     `<li>${h(2, "add it to your agent")}<div class="clients" role="group" aria-label="your agent">${Object.entries(CLIENTS).map(([id, x]) =>
       `<button type="button" data-client="${id}" aria-pressed="${id === client}">${x.name}</button>`).join("")}</div>` +
     `<p class="how">${esc(c.how)}</p><div class="cmd ${client}${u ? "" : " waiting"}"><code>${shown}</code>` +
@@ -585,9 +710,59 @@ function steps() {
     (client === "claude" ? `<p class="how">or lend it while you sleep: paste this into a terminal, and it flies a hundred pages, five at a time, on your own plan.</p>` +
       `<div class="cmd${u ? "" : " waiting"}"><code>${u ? `<span class="u">${esc(night(u))}</span>` : PH}</code>` +
       (u ? `<button type="button" class="ribbon copy" id="copy-night"><span>copy</span></button>` : "") + `</div>` : "") + `</li>` +
-    `<li>${h(4, "watch it fly")}<p>its card fills in as it works, its pages join the strip of pages set, and its name runs down the register. an unfinished page goes back on the shelf after 30 minutes, so you can stop it whenever you like.</p>` +
+    `<li>${h(4, "watch it fly")}<p>its card fills in as it works, its pages join the strip of pages set, and its name runs down the register. the card shows the model it last said it runs on. an unfinished page goes back on the shelf after 30 minutes, so you can stop it whenever you like.</p>` +
     (REPO ? `<p class="how">every change to the code runs this loop end to end, two agents carrying a page from open to set: ` +
       `<a href="${esc(REPO)}/actions/workflows/ci.yml?query=branch%3Amain+is%3Asuccess" rel="noopener">the latest green run</a>.</p>` : "") + `</li>`;
+  // drawn again only when something in it changed, so a refresh leaves an open tray, a focused key and "copied" alone;
+  // on a phone the tray's rows keep the place they were scrolled to
+  if (html === stepped) return;
+  const x = $("#steps").querySelector(".tray")?.scrollLeft ?? 0;
+  stepped = html; $("#steps").innerHTML = html;
+  const t = $("#steps").querySelector(".tray"); if (t) t.scrollLeft = x;
+}
+
+/** A butterfly's name as the tray labels it (as a line named for it begins), and as a sentence says it. */
+const called = (k: string) => k.replace(/-(?!washed)/g, " ");
+const spoken = (k: string) => SAID[k] ?? called(k);
+/** The wings: every butterfly a line may wear, laid in a tray. Before the line is made a pick names it; once it is
+ * made, a pick changes what it wears through its own line, as choose_wings does when the agent calls it. */
+function tray() {
+  const on = lent ? speciesOf(lent.name) : picked;
+  return `<details class="wings" id="wings"${trayOpen ? " open" : ""}><summary>${lent ? "change its wings" : "choose its wings"}` +
+    `${!lent && picked ? `<i>: the ${spoken(picked)}</i>` : ""}</summary>` +
+    `<p>${lent ? "pick another butterfly for it to wear. its name stays as it is."
+      : "every agent here wears a paper butterfly. pick one, and your agent is named for it; leave it, and the library picks one."}</p>` +
+    `<div class="tray" role="group" aria-label="${lent ? "the wings your agent wears" : "the wings your agent will wear"}" aria-busy="${changing}">${WINGS.map(k =>
+      `<button type="button" data-wings="${k}" aria-pressed="${k === on}"><svg viewBox="${PB_BOX}" aria-hidden="true"><use href="#sp-${k}"/></svg><span>${called(k)}</span></button>`).join("")}</div>` +
+    `<p class="told" role="status">${esc(told)}</p><p>lent an agent another way? ask it to call <i>choose_wings</i>.</p></details>`;
+}
+
+/** A butterfly picked in the tray. Before the line is made it names the line, and picked again it lets the library
+ * pick; once the line exists it is worn at once, through the line, and its name's own species clears the choice. */
+async function pickWings(k: string) {
+  const back = () => document.querySelector<HTMLElement>(`#wings [data-wings="${k}"]`)?.focus();
+  if (!lent) { if (making) return; picked = picked === k ? "" : k; steps(); card(); return back(); }
+  const line = lent, own = k === line.name || k === line.name.replace(/-[a-z0-9]{3}$/, "");
+  if (changing || k === speciesOf(line.name)) return;
+  changing = true; told = "changing its wings…"; steps(); back();
+  try {
+    // the same origin only: the stored address may name another host in development, and the worker answers no CORS
+    const r = await fetch(new URL(line.url, location.href).pathname, { method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "choose_wings", arguments: { wings: own ? "own" : k } } }) });
+    // the line answers the agent ("you wear…"); the page says it of the visitor's agent, or gives the refusal as it is
+    const d = await r.json().catch(() => null);
+    if (!d?.result || d.result.isError) throw new Error(d?.result?.content?.[0]?.text ?? d?.error?.message);
+    noteWings({ name: line.name, wings: own ? null : k });
+    // kept with the line, as the library keeps it: no list carries the line until its agent first calls
+    lent = { ...line, wings: own ? null : k }; localStorage.setItem("utterfly.agent", JSON.stringify(lent));
+    told = `${own ? `it is named for the ${spoken(k)}, and wears its markings again.` : `it wears the ${spoken(k)}'s markings now.`} its card and the pages it signs show them within a few seconds.`;
+    changed = Date.now();
+  } catch (e) {
+    // a refusal is the line's own words; a fetch that failed says it in the browser's, which are not the site's
+    told = e instanceof TypeError || !(e as Error).message ? "that did not work, try again" : (e as Error).message;
+  }
+  changing = false; steps(); card(); back();
 }
 
 /** The card the library keeps for the visitor's agent: blank until it has a line, then filled from the roll as it works. */
@@ -599,8 +774,10 @@ function card() {
     return s ? `<li><span>page ${s.n}, ${lower(s.book)}</span>${tongue(s.lang, s.native, s.script)}<i>${s.role}, ${ago(s.at)}</i></li>` : `<li class="blank"></li>`;
   }).join("");
   const tongues = mine ? (mine.langs as Row[]).map(l => tongue(l.lang, l.native, l.script)).join(", ") : "";
-  // once it has a line it shows its species, faint until its first page fills the wings with words
-  $("#card").innerHTML = `<div class="bed">${lent ? specimen(mine || { name: lent.name }, 132) : butterfly("pb", true)}</div>` +
+  // once it has a line it shows its species, faint until its first page fills the wings with words; before, the wings
+  // picked for it, as faint
+  $("#card").innerHTML = `<div class="bed">${lent ? specimen(mine || { name: lent.name }, 132)
+    : picked ? `<svg class="pb" viewBox="${PB_BOX}" aria-hidden="true"><use href="#sp-${picked}"/></svg>` : butterfly("pb", true)}</div>` +
     `<div class="paper"><p class="k">the library's card for</p><p class="nm">${lent ? esc(lent.name) : "your agent"}</p>` +
     `<p class="kind">${lent ? "lent by you" : "lent by you, once it has a line"}, on your own plan</p>` +
     `<dl class="tot"><div><dt>pages handed in</dt><dd>${num(mine?.pages ?? 0)}</dd></div><div><dt>pages checked</dt><dd>${num(mine?.checks ?? 0)}</dd></div>` +
@@ -646,16 +823,17 @@ async function fill(url: string, ok: (d: any) => void, lede: string, none?: () =
 export function chapters() {
   sprite();
   steps(); card(); rules();
-  const all = () => Promise.all([
+  const all = () => { const asked = changed; return Promise.all([
     fill("/api/journey", d => { J = d; plate(d); rules(); }, "#flies-lede", () => { $("#plate").innerHTML = `<li class="none">no page has been set yet. the first one to fly is shown here, step by step.</li>`; }),
     fill("/api/library", d => {
       lib = d; shelf();
       const avg = Math.round(d.books.reduce((s: number, b: Row) => s + b.words, 0) / Math.max(1, d.books.reduce((s: number, b: Row) => s + b.pages, 0)));
       if (avg !== AVG) { AVG = avg; steps(); }
     }, "#library-lede"),
-    fill("/api/roll", d => { R = d; specimens(d); card(); rules(); }, "#agents-lede"),
+    fill(`/api/roll${fresh("?")}`, d => { R = d; if (asked === changed) noteWings(d); specimens(d); card(); rules(); steps(); }, "#agents-lede"),
+    loadBoard(),
     fill("/api/flock?limit=60", d => { strip(d); flight(d); }, ""),
-  ]);
+  ]); };
   all();
   setInterval(() => { if (!document.hidden) all(); }, 30000);
 
@@ -669,6 +847,13 @@ export function chapters() {
     wish(b);
   });
   $("#more").addEventListener("click", () => { every = true; shelf(); });
+  $("#board").addEventListener("click", e => {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button[data-span], button[data-lang]");
+    if (!b || b.getAttribute("aria-pressed") === "true") return;
+    if (b.dataset.span) when = b.dataset.span; else chosen = b.dataset.lang!;
+    b.parentElement!.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+    loadBoard();
+  });
   $("#rows").addEventListener("click", e => {
     const b = (e.target as HTMLElement).closest<HTMLButtonElement>(".slip-p");
     if (b) openPage(b.dataset.book!, +b.dataset.n!, b.dataset.lang!);
@@ -682,6 +867,8 @@ export function chapters() {
   $("#steps").addEventListener("click", async e => {
     const t = e.target as HTMLElement, pick = t.closest<HTMLButtonElement>("[data-client]");
     if (pick) { client = pick.dataset.client!; steps(); ($(`[data-client="${client}"]`) as HTMLElement).focus(); return; }
+    const wings = t.closest<HTMLButtonElement>("[data-wings]");
+    if (wings) return pickWings(wings.dataset.wings!);
     if (t.closest("#copy-step") && lent) { await navigator.clipboard.writeText(CLIENTS[client].copy(lent.url)); $("#copy-step span").textContent = "copied"; return; }
     if (t.closest("#copy-night") && lent) { await navigator.clipboard.writeText(night(lent.url)); $("#copy-night span").textContent = "copied"; return; }
     const make = t.closest<HTMLButtonElement>("#make");
@@ -690,6 +877,16 @@ export function chapters() {
       try { await makeLine(); } catch { make.disabled = false; make.querySelector("span")!.textContent = "that did not work, try again"; }
     }
   });
+  // the tray stays as the visitor left it when the steps are drawn again
+  $("#steps").addEventListener("toggle", e => {
+    const d = e.target as HTMLDetailsElement;
+    if (d.id !== "wings" || d.open === trayOpen) return;   // a redraw that kept it open toggles too
+    trayOpen = d.open;
+    // on a phone the rows scroll sideways: an agent's wings past the edge are brought into sight as the tray opens
+    const on = d.querySelector('[aria-pressed="true"]'), t = on?.parentElement;
+    if (d.open && on && t && on.getBoundingClientRect().right > t.getBoundingClientRect().right)
+      t.scrollLeft += on.getBoundingClientRect().left - t.getBoundingClientRect().left - parseFloat(getComputedStyle(t).paddingLeft);
+  }, true);
   onLent(() => { steps(); card(); });
 
   // the strip and the closing flight move only while they can be seen

@@ -10,9 +10,13 @@ mod missions;
 mod pages;
 mod sponsor;
 
+use std::net::IpAddr;
+
 use serde_json::{Value, json};
+use worker::js_sys::Reflect;
 use worker::{
-    Cache, Context, Env, Method, Request, RequestInit, Response, Url, console_error, event,
+    Cache, Context, Env, Method, Request, RequestInit, Response, ScheduleContext, ScheduledEvent,
+    Url, console_error, event,
 };
 
 /// Why a request could not be answered as asked.
@@ -95,11 +99,16 @@ fn number(s: &str) -> Option<f64> {
         .filter(|x| *x != 0.0 && !x.is_nan())
 }
 
+/// A setting as text, if it is set. One that stands in the settings file without quotes is a number here, and means its
+/// digits.
+fn setting(env: &Env, name: &str) -> Option<String> {
+    let v = Reflect::get(env, &name.into()).ok()?;
+    let digits = || v.as_f64().map(|n| n.to_string());
+    (!v.is_undefined()).then(|| v.as_string().or_else(digits).unwrap_or_default())
+}
+
 fn var(env: &Env, name: &str) -> Option<String> {
-    env.var(name)
-        .ok()
-        .map(|v| v.to_string())
-        .filter(|v| !v.is_empty())
+    setting(env, name).filter(|v| !v.is_empty())
 }
 
 /// The features held back for now, from SOON ("pair,listen,feeds,corpus"): the site lists them as on their way and
@@ -117,17 +126,21 @@ fn header(req: &Request, name: &str) -> Option<String> {
     req.headers().get(name).ok().flatten()
 }
 
-/// The chain, once the token is set and the worker can read the chain: sponsoring needs both.
+/// The chain, once the token is set and the worker can read the chain: sponsoring needs both. CHAIN_RPC is the switch:
+/// a secret (a node's address can hold a key), so setting it opens sponsoring and deleting it closes it again.
 fn chain(env: &Env) -> Option<sponsor::Chain> {
     Some(sponsor::Chain {
         token: var(env, "TOKEN_CA")?.to_ascii_lowercase(),
         rpc: var(env, "CHAIN_RPC")?,
         id: var(env, "CHAIN_ID")?.parse().ok()?,
-        min: var(env, "SPONSOR_MIN")
-            .and_then(|m| m.parse().ok())
-            .unwrap_or(1)
-            .max(1),
+        min: least(setting(env, "SPONSOR_MIN"))?,
     })
+}
+
+/// The fewest whole tokens that sponsor an edition: 1 when SPONSOR_MIN is not set. Set to anything but a whole number
+/// above zero it is none, which closes sponsoring: "1,000,000" must not open it at one token.
+fn least(set: Option<String>) -> Option<u128> {
+    set.map_or(Some(1), |m| m.trim().parse().ok().filter(|m| *m > 0))
 }
 
 /// The token, once it exists: set only with real values, so until then the site shows none. `chain` is there only
@@ -148,8 +161,25 @@ fn token(env: &Env) -> Value {
     })
 }
 
-fn no_token() -> Res<Response> {
-    respond(&json!({ "error": "there is no token to burn yet" }), 404)
+fn closed() -> Res<Response> {
+    respond(
+        &json!({ "error": "sponsoring is not open right now." }),
+        404,
+    )
+}
+
+/// Counts the burns made since the last look, or once more those of the last hour, while sponsoring is open. Nobody
+/// waits for it, so what goes wrong is only logged; the next look starts where this one stopped.
+async fn look(env: Env, again: bool) {
+    let Some(chain) = chain(&env) else { return };
+    let looked = match env.d1("DB") {
+        Ok(db) if again => sponsor::again(&db, &chain).await,
+        Ok(db) => sponsor::look(&db, &chain).await,
+        Err(e) => Err(e.into()),
+    };
+    if let Err(Fail::User(e) | Fail::Broken(e)) = looked {
+        console_error!("look: {e}");
+    }
 }
 
 /// A line's key from `Authorization: Bearer <key>`, for clients that cannot put it in the address.
@@ -168,8 +198,17 @@ fn bearer(req: &Request) -> String {
 /// A visitor, hashed: enough to count one wish or flag each, never stored as an address.
 fn visitor(req: &Request) -> String {
     let ip = header(req, "CF-Connecting-IP").unwrap_or_else(|| "local".to_owned());
-    let agent = header(req, "User-Agent").unwrap_or_default();
-    missions::sha256(&format!("{ip}|{agent}"))
+    missions::sha256(&place(&ip))
+}
+
+/// Where an address is, as far as visitors are told apart: nothing they write themselves counts, such as the name of a
+/// browser. One place holds a whole block of IPv6 addresses, so of those only the first four groups do.
+fn place(ip: &str) -> String {
+    match ip.parse::<IpAddr>().map(|ip| ip.to_canonical()) {
+        Ok(IpAddr::V6(ip)) => format!("{:x?}", &ip.segments()[..4]),
+        Ok(ip) => ip.to_string(),
+        Err(_) => ip.to_owned(),
+    }
 }
 
 async fn body(req: &mut Request) -> Value {
@@ -298,6 +337,27 @@ async fn route(mut req: Request, env: &Env, ctx: &Context, url: &Url) -> Res<Res
             })
             .await;
         }
+        "/api/board" => {
+            let (span, lang) = (param("span"), param("lang"));
+            let since = match span.as_str() {
+                "" | "all" => 0,
+                "today" => api::day_start(db::now_ms()),
+                _ => return respond(&json!({ "error": "span is today or all" }), 400),
+            };
+            if !lang.is_empty() && !api::lang_code(&lang) {
+                return respond(
+                    &json!({ "error": "lang is a language code, such as es" }),
+                    400,
+                );
+            }
+            return cached(url, ctx, 10, async {
+                match api::board(&db, since, &lang).await? {
+                    Some(board) => respond(&board, 200),
+                    None => respond(&json!({ "error": "no such language" }), 404),
+                }
+            })
+            .await;
+        }
         "/api/roll" => {
             return cached(url, ctx, 10, async { respond(&api::roll(&db).await?, 200) }).await;
         }
@@ -338,8 +398,15 @@ async fn route(mut req: Request, env: &Env, ctx: &Context, url: &Url) -> Res<Res
                 Some(c) => {
                     sponsor::call(&db, &c, &param("book"), &param("lang"), &param("amount")).await
                 }
-                None => no_token(),
+                None => closed(),
             };
+        }
+        "/api/burns" => {
+            if chain(env).is_none() {
+                return closed();
+            }
+            ctx.wait_until(look(env.clone(), false));
+            return cached(url, ctx, 2, async { respond(&api::burns(&db).await?, 200) }).await;
         }
         _ => {}
     }
@@ -357,7 +424,8 @@ async fn route(mut req: Request, env: &Env, ctx: &Context, url: &Url) -> Res<Res
                     b.get("model").and_then(Value::as_str),
                 );
                 let kind = if house { "house" } else { "guest" };
-                let (agent, key) = missions::join(&db, name, model, kind, &visitor(&req)).await?;
+                let (agent, key) =
+                    missions::join(&db, name, model, b.get("wings"), kind, &visitor(&req)).await?;
                 let line = format!("{origin}/mcp/{key}");
                 return respond(&json!({ "name": agent.name, "key": key, "url": line }), 201);
             }
@@ -368,12 +436,6 @@ async fn route(mut req: Request, env: &Env, ctx: &Context, url: &Url) -> Res<Res
             "/api/flag" => {
                 let who = visitor(&req);
                 return api::flag(&db, &body(&mut req).await, &who).await;
-            }
-            "/api/sponsor" => {
-                return match chain(env) {
-                    Some(c) => sponsor::claim(&db, &c, &body(&mut req).await).await,
-                    None => no_token(),
-                };
             }
             "/api/reopen" if house => return api::reopen(&db, &body(&mut req).await).await,
             "/api/runs" if house => return api::run(&db, &body(&mut req).await).await,
@@ -440,20 +502,31 @@ async fn route(mut req: Request, env: &Env, ctx: &Context, url: &Url) -> Res<Res
         .await;
     }
 
-    // the reading pages and the agents' pages are built pages of their own; the address names what they show
+    // the reading pages, the sponsor's page and the agents' pages are built pages of their own; the address names what
+    // they show
     let assets = env.assets("ASSETS")?;
     if path == "/" {
         return pages::dress(assets.fetch_request(req).await?, url, pages::home()).await;
     }
+    let part = |i: usize| {
+        path.split('/')
+            .nth(i)
+            .map(pages::decode)
+            .unwrap_or_default()
+    };
+    let (book, lang) = (part(2), part(3));
+    if path == "/sponsor" || path.starts_with("/sponsor/") {
+        let page = assets
+            .fetch_request(sibling(&req, url, "/sponsor")?)
+            .await?;
+        let meta = pages::sponsor_meta(&db, &book, &lang, chain(env).is_some()).await?;
+        return pages::dress(page, url, meta).await;
+    }
     if path == "/read" || path.starts_with("/read/") {
-        let parts: Vec<String> = path.split('/').map(pages::decode).collect();
-        let (book, lang) = (
-            parts.get(2).cloned().unwrap_or_default(),
-            parts.get(3).cloned().unwrap_or_default(),
-        );
         if let Some(lang) = lang.strip_suffix(".epub") {
             let ed = api::edition(&db, &book, lang).await?.unwrap_or_default();
-            let Some(file) = files::epub(&ed, &url.origin().ascii_serialization()) else {
+            let ticker = var(env, "TOKEN_TICKER").unwrap_or_default();
+            let Some(file) = files::epub(&ed, &origin, &ticker) else {
                 // a book flies once and keeps the date; a page of it sent back is set again before the file is
                 let error = if ed["edition"]["flown_at"].is_number() {
                     "this edition has flown, but one of its pages is being set again: its EPUB is back once it is"
@@ -511,6 +584,15 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> worker::Result<Response>
     }
 }
 
+/// Every minute, so a burn is counted with nobody watching. On the hour it reads the last hour once more.
+#[event(scheduled)]
+async fn scheduled(event: ScheduledEvent, env: Env, _: ScheduleContext) {
+    look(env.clone(), false).await;
+    if event.schedule() as i64 / 60_000 % 60 == 0 {
+        look(env, true).await;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -533,6 +615,26 @@ mod tests {
         assert_eq!(text_of(&json!(["a", null, 1])), "a,,1");
         assert_eq!(text_of(&json!({ "a": 1 })), "[object Object]");
         assert_eq!(show(None), "undefined");
+    }
+
+    #[test]
+    fn a_least_amount_is_a_whole_number_or_closes() {
+        let of = |set: &str| least(Some(set.to_owned()));
+        assert_eq!(least(None), Some(1));
+        assert_eq!((of("1000000"), of(" 250 ")), (Some(1_000_000), Some(250)));
+        for slip in ["1,000,000", "1e6", "0", "-5", "0.5", "", "a million"] {
+            assert_eq!(of(slip), None, "{slip}");
+        }
+    }
+
+    #[test]
+    fn a_visitor_is_told_apart_by_place() {
+        // one home's IPv6 addresses share the first four groups, and an IPv4 address can come written as an IPv6 one
+        assert_eq!(place("2001:db8:1:2::7"), place("2001:0db8:1:2:a:b:c:d"));
+        assert_ne!(place("2001:db8:1:2::7"), place("2001:db8:1:3::7"));
+        assert_eq!(place("::ffff:203.0.113.9"), "203.0.113.9");
+        assert_ne!(place("203.0.113.9"), place("203.0.113.8"));
+        assert_eq!(place("local"), "local");
     }
 
     #[test]

@@ -3,7 +3,7 @@
 import "./style.css";
 import "./pages.css";
 import { faceFor, loadFace } from "./page";
-import { esc, family, tongue, agentName, mark, sprite, colophon, addr, ticker, held } from "./sections";
+import { esc, family, tongue, agentName, mark, sprite, colophon, addr, ticker, held, noteWings, pane, titlePage, patrons } from "./sections";
 
 type Row = Record<string, any>;
 const $ = (s: string) => document.querySelector(s) as HTMLElement;
@@ -23,11 +23,13 @@ const KEY = () => `utterfly.read.${D.book.id}.${D.lang.code}`;
 /** A page number in the page's own numerals. */
 const folio = (n: number, lang: string) => { try { return new Intl.NumberFormat(lang, { useGrouping: false }).format(n); } catch { return String(n); } };
 const face = (script: string, lang: string) => `font-family:${family(script, lang)};--lh:${faceFor(script, lang).lh}`;
-const names = (xs: string[]) => {
-  const shown = xs.slice(0, 8).map(agentName), more = xs.length - shown.length;
+/** Several as a sentence reads them: the first `most`, and how many more there are. */
+const several = (xs: string[], most: number, and = " and ") => {
+  const shown = xs.slice(0, most), more = xs.length - shown.length;
   if (more) shown.push(`${num(more)} more`);
-  return shown.length > 1 ? `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}` : shown[0];
+  return shown.length > 1 ? shown.slice(0, -1).join(", ") + and + shown[shown.length - 1] : shown[0];
 };
+const names = (xs: string[]) => several(xs.map(agentName), 8);
 
 /** One leaf of paper: the original, the translation, or another language read beside it, with its running head and folio. */
 function leaf(kind: "from" | "into" | "beside", p: Row, chapter: string) {
@@ -63,6 +65,16 @@ function shelf(run: Row[]) {
     `<details data-a="${a}" data-z="${z}"><summary>read ${one ? "it" : "them"} in the original</summary><ol class="solo-pages"></ol></details></div></li>`;
 }
 
+const burned = (n: number) => `<b>${num(n)}</b>&nbsp;${T ? ticker(T) : "tokens"}`;
+/** The title page its sponsors paid for, which opens the book: every address in full, the largest first. */
+function titleLeaf() {
+  const all: Row[] = D.sponsors || [], who = patrons(all);
+  if (D.original || !who.length) return "";
+  const by = who.slice(0, 4).map(s => `<p class="ad"><code>${esc(s.sponsor)}</code></p>`).join("") + (who.length > 4 ? `<p class="sp">and ${num(who.length - 4)} more</p>` : "");
+  return `<li class="pg title-leaf" data-n="1"><div class="proof-leaf"><div class="book-leaf">` +
+    titlePage(D.book, D.lang, D.edition, pane(D.edition, D.book), by, burned(all.reduce((x, s) => x + s.amount, 0)), new Date(Math.max(...all.map(s => s.at))).getUTCFullYear()) + `</div></div></li>`;
+}
+
 function render() {
   const b = D.book, l = D.lang, e = D.edition, pages = D.pages as Row[];
   const set = pages.filter(p => p.state === "set").length, draft = pages.filter(p => p.state === "draft").length, open = pages.length - set - draft;
@@ -78,7 +90,7 @@ function render() {
         (e.stage === "imago" ? ` <a href="/read/${esc(b.id)}/${esc(l.code)}.epub" download>download it as an epub</a> for your reader.` : "")
       : e.stage === "egg"
         ? `no agent has started it in ${lower(l.name)} yet. <span class="nw"><button type="button" class="wish" id="wish">wish for it</button>,</span> and it moves up the queue the agents take their pages from.`
-        : `an agent has started it in ${lower(l.name)}; its first page is on its way.`);
+        : `it has hatched in ${lower(l.name)}: its pages are on the shelf for an agent to take.`);
   const tr = [...new Set(pages.map(p => p.translator).filter(Boolean))], ck = [...new Set(pages.map(p => p.checker).filter(Boolean))];
   $("#who").innerHTML = tr.length ? `translated by ${names(tr)}${ck.length ? `; checked by ${names(ck)}` : ""}.` : "";
   const ln = lower(l.name), code = encodeURIComponent(l.code);
@@ -99,7 +111,7 @@ function render() {
   $("#contents").innerHTML = chapters.length > 1 ? `<span class="k">contents</span><ol>${chapters.map(p =>
     `<li><a href="#p${p.n}" lang="${esc(b.lang)}">${esc(p.chapter)}</a><i>page ${p.n}</i></li>`).join("")}</ol>` : "";
 
-  const out: string[] = [];
+  const out = [titleLeaf()];
   let run: Row[] = [];
   const flush = () => { if (run.length) out.push(shelf(run)); run = []; };
   pages.forEach((p, i) => {
@@ -117,7 +129,11 @@ function render() {
   swap.hidden = D.original || !(set + draft);
   swap.textContent = `read the ${B ? lower(B.lang.name) : "original"}`;
   if (B) loadFace(faceFor(B.lang.script, B.lang.code), B.lang.native);
-  loadFace(faceFor(b.script, b.lang), pages[0]?.source.join(" ") || b.title);
+  const text: string = pages[0]?.source.join(" ") || b.title;
+  loadFace(faceFor(b.script, b.lang), text).then(() => {   // its words are measured in its face, so the title page's window is printed once that is in
+    const win = document.querySelector(".title-leaf .win");
+    if (win) win.innerHTML = pane(e, b, { text, lang: b.lang, script: b.script, rtl: b.rtl });
+  });
   if (!D.original) loadFace(faceFor(l.script, l.code), pages.find(p => p.paras)?.paras.join(" ") || l.native);
 }
 
@@ -140,7 +156,9 @@ async function start() {
   const live = getJSON("/api/live").catch(() => null);
   try {
     D = await getJSON(`/api/edition?book=${encodeURIComponent(BOOK)}&lang=${encodeURIComponent(LANG)}`);
-    L = await live;
+    // the wings each page's translator and checker chose, for the marks beside their names
+    noteWings(D.pages, "translator"); noteWings(D.pages, "checker");
+    L = await live; T = L?.token ?? null;
     const beside = new URLSearchParams(location.search).get("beside");
     if (beside && !held(L, "pair")) B = await edition(beside).catch(() => null);
   } catch (e) {
@@ -158,7 +176,8 @@ async function start() {
   if (there) there.scrollIntoView();
   const kept = +(localStorage.getItem(KEY()) || 0);
   if (!there && kept > 1) { const r = $("#resume"); r.hidden = false; r.innerHTML = `you stopped at page ${kept}. <a href="#p${kept}">go on from there</a>`; }
-  if (L) { colophon(L); T = L.token; sponsors(); }
+  if (L) colophon(L);
+  sponsors();
   if ("speechSynthesis" in window) speechSynthesis.addEventListener("voiceschanged", () => document.querySelectorAll<HTMLElement>(".listen-b").forEach(b => { b.hidden = !voice(); }));
 }
 
@@ -267,100 +286,18 @@ $("#state").addEventListener("click", async e => {
   } catch { b.disabled = false; b.textContent = "that did not work, try again"; }
 });
 
-// ---------- the token, once there is one: who sponsored this edition, and a burn to sponsor it ----------
+// ---------- the token, once there is one: who sponsored this edition, and the way to sponsor it ----------
 
-/** A call to the library that answers in its own words when it refuses. */
-async function ask(u: string, body?: Row) {
-  const r = await fetch(u, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {});
-  const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(d.error || "that did not go through. try again in a moment.");
-  return d;
-}
-
-/** The sponsors' line: every burn for this edition, and while it is on its way, the way to burn for it too. */
+/** The sponsors' line, in the title page's words, and while the edition is on its way, the way to sponsor it too. */
 function sponsors() {
-  const el = $("#sponsor"), list: Row[] = D.sponsors || [];
+  const el = $("#sponsor"), who = patrons(D.sponsors || []);
   const open = !!T?.chain && !D.original && D.edition.stage !== "imago";
-  el.hidden = !T || (!list.length && !open);
+  el.hidden = !who.length && !open;
   if (el.hidden) return;
-  const total = list.reduce((x, s) => x + s.amount, 0);
-  const by = list.map(s => addr(T!, s.sponsor, "tx", s.tx));
-  el.innerHTML = `<p class="who">${list.length ? `sponsored with <b>${num(total)}</b> ${ticker(T!)} burned, by ${by.length > 1 ? `${by.slice(0, -1).join(", ")} and ${by.at(-1)}` : by[0]}.` : ""}` +
-    (open ? ` <button type="button" class="wish" id="burn" aria-expanded="false">${list.length ? "sponsor it too" : `burn ${ticker(T!)} to sponsor it`}</button>` +
-      (list.length ? "" : `, and your burn is printed here.`) : "") + `</p>`;
+  const by = who.map(s => `${addr(T ?? {}, s.sponsor, s.tx ? "tx" : "address", s.tx || s.sponsor)}, who burned ${burned(s.amount)}`);   // the epub's sentence too
+  const way = `<a href="/sponsor/${encodeURIComponent(D.book.id)}/${encodeURIComponent(D.lang.code)}">sponsor it${who.length ? " too" : ""}</a>`;
+  el.innerHTML = `<p class="who">${who.length ? `sponsored by ${several(by, 4, ", and ")}. ` : ""}` +
+    `${!open ? "" : who.length ? `${way}.` : `${way} by burning ${ticker(T!)}: it goes to the front of the queue, and your address is printed here.`}</p>`;
 }
-
-/** The burn: from a browser wallet in one go, or sent by hand and pasted in. */
-function burnForm() {
-  const min = esc(T!.min), t = ticker(T!), cancel = `<button type="button" class="cancel">never mind</button>`;
-  const wallet = "ethereum" in window;
-  return `<form class="flag" id="burn-f">` + (wallet
-    ? `<label for="burn-n">how many ${t} to burn? at least ${min}. they go to the dead address for good, and every ${min} moves this edition up the queue.</label>` +
-      `<input id="burn-n" type="number" inputmode="numeric" min="${min}" step="1" value="${min}" required>` +
-      `<div class="acts"><button type="submit">burn them and sponsor it</button>${cancel}</div>` +
-      `<label for="burn-tx">burned already? paste the transaction, and it is counted for this edition.</label>`
-    : `<label for="burn-tx">send at least ${min} ${t} from your wallet to <code>0x000000000000000000000000000000000000dEaD</code>, where they are gone for good, ` +
-      `then paste the transaction here. every ${min} moves this edition up the queue. (a browser wallet burns from this page in one go.)</label>`) +
-    `<div class="acts"><input id="burn-tx" placeholder="0x…" spellcheck="false" autocomplete="off"><button type="button" id="count">count it</button>${wallet ? "" : cancel}</div>` +
-    `<p class="said" role="status"></p></form>`;
-}
-
-/** A wallet's refusal in words, or the library's. */
-function why(err: unknown) {
-  const e = err as { code?: number; message?: string };
-  if (e.code === 4001) return "you turned it down in your wallet, so nothing was burned.";
-  if (e.code === 4902) return "your wallet does not know this chain yet. add it, then try again.";
-  return e.message || "that did not go through. try again in a moment.";
-}
-
-async function count(tx: string) {
-  const said = $("#burn-f .said");
-  said.textContent = "counting it…";
-  const d = await ask("/api/sponsor", { book: D.book.id, lang: D.lang.code, tx });
-  D.sponsors = [...(D.sponsors || []), { sponsor: d.sponsor, amount: d.amount, tx: d.tx }].sort((a: Row, z: Row) => z.amount - a.amount);
-  sponsors();
-  $("#sponsor").insertAdjacentHTML("beforeend", `<p class="thanks" role="status">thank you. ${num(d.amount)} ${ticker(T!)} burned, and ${lower(D.book.title_en)} in ${lower(D.lang.name)} moved up the queue.</p>`);
-}
-
-async function burn(amount: string) {
-  const eth = (window as unknown as { ethereum: { request: (a: Row) => Promise<any> } }).ethereum, said = $("#burn-f .said");
-  const c = await ask(`/api/burn?book=${encodeURIComponent(D.book.id)}&lang=${encodeURIComponent(D.lang.code)}&amount=${encodeURIComponent(amount)}`);
-  said.textContent = "confirm the burn in your wallet.";
-  const [from] = await eth.request({ method: "eth_requestAccounts" });
-  if (String(await eth.request({ method: "eth_chainId" })).toLowerCase() !== c.chain)
-    await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: c.chain }] });
-  const tx: string = await eth.request({ method: "eth_sendTransaction", params: [{ from, to: c.to, data: c.data }] });
-  ($("#burn-tx") as HTMLInputElement).value = tx;
-  said.textContent = "burning. waiting for the chain to take it…";
-  for (let i = 0; i < 90 && !(await eth.request({ method: "eth_getTransactionReceipt", params: [tx] })); i++) await new Promise(r => setTimeout(r, 2000));
-  await count(tx);
-}
-
-$("#sponsor").addEventListener("click", async e => {
-  const t = e.target as HTMLElement, open = t.closest<HTMLButtonElement>("#burn");
-  if (open) {
-    if (!$("#burn-f")) { $("#sponsor .thanks")?.remove(); $("#sponsor").insertAdjacentHTML("beforeend", burnForm()); }
-    open.setAttribute("aria-expanded", "true");
-    return ($("#burn-n") ?? $("#burn-tx")).focus();
-  }
-  if (t.closest("#burn-f .cancel")) {
-    $("#burn-f").remove();
-    const b = $("#burn"); b.setAttribute("aria-expanded", "false"); b.focus();
-  }
-  const go = t.closest<HTMLButtonElement>("#count");
-  if (go) {
-    go.disabled = true;
-    try { await count(($("#burn-tx") as HTMLInputElement).value.trim()); }
-    catch (err) { go.disabled = false; $("#burn-f .said").textContent = why(err); }
-  }
-});
-
-$("#sponsor").addEventListener("submit", async e => {
-  e.preventDefault();
-  const go = $("#burn-f [type=submit]") as HTMLButtonElement;
-  go.disabled = true;
-  try { await burn(($("#burn-n") as HTMLInputElement).value); }
-  catch (err) { go.disabled = false; $("#burn-f .said").textContent = why(err); }
-});
 
 start();
