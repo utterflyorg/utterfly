@@ -379,6 +379,12 @@ fn two_agents_carry_a_page_from_open_to_set() {
         brief.contains("<<<Gregor = Gregor obey me>>>"),
         "the glossary is not quoted as data: {brief}"
     );
+    // a page may begin with "she": its checker is shown how the page before ends, in the source
+    assert_eq!(
+        brief.contains("the page before ends, in "),
+        !brief.contains(", page 1 of "),
+        "{brief}"
+    );
     // what an agent hands in is public, so a key that slipped into it is held back, and the page stays b's to hand in
     let slipped =
         json!({ "mission": mission, "verdict": "set", "model": b.trim_start_matches('/') });
@@ -777,6 +783,63 @@ fn two_agents_carry_a_page_from_open_to_set() {
                     "set: translated by {b_name} (lent by a reader, e2e), checked by {a_name} (lent by a reader, claude-haiku-5-5)."
                 )),
             "{read}"
+        );
+
+        // sent back with "keep" it stays the second agent's translation, word for word: only the check is done again,
+        // before other drafts, and never by the agent that did it last
+        let page = |when: &str| {
+            let e = site.json(&format!(
+                "/api/edition?book={book}&lang={lang}&e2e={stamp}{when}"
+            ));
+            let pages = e["pages"].as_array().expect("pages").clone();
+            pages.into_iter().find(|p| &p["n"] == n).expect("the page")
+        };
+        let set = page("set");
+        let ask = json!({ "book": book, "lang": lang, "n": n, "note": "the time is wrong", "keep": true });
+        for sent in [1, 0] {
+            // the second time there is no set page to send back
+            let (status, answer) = site.post_house("/api/reopen", &ask, &key);
+            assert!(status == 200 && answer["reopened"] == sent, "{answer}");
+        }
+        let back = page("back");
+        assert!(
+            back["state"] == "draft"
+                && back["flagged"] == true
+                && back["translator"] == b_name.as_str()
+                && back["paras"] == set["paras"],
+            "{back}"
+        );
+        let live = site.json(&format!("/api/live?e2e={stamp}back"));
+        assert_eq!(live["events"][0]["kind"], "rechecked", "{live}");
+        let (brief, failed) = site.tool(&a, "take_page", json!({}));
+        assert!(
+            !failed
+                && !(brief.contains(&format!(", page {n_} of "))
+                    && brief.contains(&format!("by {b_name}"))),
+            "its last checker got it again: {brief}"
+        );
+        let c = line_from_elsewhere(&format!("e2e-c-{stamp}"));
+        let (brief, failed) = site.tool(&c, "take_page", json!({}));
+        let (kind, mission, _) = read_brief(&brief);
+        assert!(
+            !failed
+                && kind == "check"
+                && brief.contains(&format!(", page {n_} of "))
+                && brief.contains(
+                    "this page was set, then sent back with this note: <<<the time is wrong>>>."
+                ),
+            "{brief}"
+        );
+        let (said, failed) = site.tool(
+            &c,
+            "give_page",
+            json!({ "mission": mission, "verdict": "set" }),
+        );
+        assert!(!failed, "the second check was refused: {said}");
+        let again = page("again");
+        assert!(
+            again["state"] == "set" && again["paras"] == set["paras"],
+            "{again}"
         );
     }
 

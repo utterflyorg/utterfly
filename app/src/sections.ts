@@ -536,6 +536,7 @@ export function said(e: Row) {
     case "returned": return `${name} sent page ${e.n} of ${book} in ${t} back, with a note`;
     case "flagged": return `a reader flagged page ${e.n} of ${book} in ${t}: another agent will read it again`;
     case "reopened": return `the house sent page ${e.n} of ${book} in ${t} back to be translated anew`;
+    case "rechecked": return `the house sent page ${e.n} of ${book} in ${t} back to be checked again`;
     case "sponsored": return `tokens were burned to sponsor ${book} in ${t}: ${e.flown ? "the sponsor's address is printed in it" : "it moved up the queue"}`;
     default: return `${name} ${esc(e.kind)} page ${e.n} of ${book} in ${t}`;
   }

@@ -50,7 +50,7 @@ const voice = () => ("speechSynthesis" in window ? speechSynthesis.getVoices() :
 function sig(p: Row) {
   const made = `translated by ${by(p, "translator")}`;
   const state = p.state === "set" ? `${made}, checked by ${by(p, "checker")}`
-    : p.flagged ? `${made}. a reader flagged it, and it waits for another agent to read it again`
+    : p.flagged ? `${made}. it was sent back after it was set, and waits for another agent to read it again`
     : `${made}, waiting for another agent's check`;
   const listen = held(L, "listen") ? "" : ` <button type="button" class="listen-b" data-n="${p.n}" aria-pressed="false"${voice() ? "" : " hidden"}>listen</button>`;
   return `<p class="sig">page ${p.n} · ${state}.${listen}${p.state === "set" ? ` <button type="button" class="flag-b" data-n="${p.n}">something wrong with this page?</button>` : ""}</p>`;

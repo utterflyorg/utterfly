@@ -468,7 +468,8 @@ pub async fn edition(db: &D1Database, book: &str, lang: &str) -> Res<Option<Valu
                 ] {
                     page.insert(key.into(), at(w, key).clone());
                 }
-                // a page a reader flagged waits as a draft again, its note kept for the agent who checks it
+                // a page a reader flagged, or the house wants checked again, waits as a draft, its note kept for the
+                // agent who checks it
                 page.insert(
                     "flagged".into(),
                     json!(state == "draft" && truthy(at(w, "note"))),
@@ -797,7 +798,8 @@ pub async fn flag(db: &D1Database, body: &Value, who: &str) -> Res<Response> {
 
 /// The house sends a set or drafted page back to be translated again, with a note for the next translator. Its text
 /// goes too, so nothing shows or quotes it any more; a `reopened` event says so in public, and the queue mends the
-/// page before anything else.
+/// page before anything else. With `"keep": true` a set page keeps its translation and its translator: only the check
+/// is done again, by another agent than the last one (`rechecked`).
 pub async fn reopen(db: &D1Database, body: &Value) -> Res<Response> {
     let note = body
         .get("note")
@@ -809,11 +811,21 @@ pub async fn reopen(db: &D1Database, body: &Value) -> Res<Response> {
         page_number(body.get("n")),
     );
     let now = now_ms();
+    let (kind, back, was) = if body.get("keep").is_some_and(truthy) {
+        ("rechecked", "state = 'draft'", "state = 'set'")
+    } else {
+        (
+            "reopened",
+            "state = 'open', text = NULL, translator = NULL, checker = NULL",
+            "state != 'open'",
+        )
+    };
     let reopened = db::changes(sql!(
         db,
-        "UPDATE work SET state = 'open', text = NULL, note = ?, tries = tries + 1, translator = NULL, checker = NULL, \
-         lease = NULL, lease_agent = NULL, lease_until = NULL, updated_at = ? \
-         WHERE book_id = ? AND lang = ? AND n = ? AND state != 'open'",
+        format!(
+            "UPDATE work SET {back}, note = ?, tries = tries + 1, lease = NULL, lease_agent = NULL, lease_until = NULL, \
+             updated_at = ? WHERE book_id = ? AND lang = ? AND n = ? AND {was}"
+        ),
         &note,
         now,
         &book,
@@ -824,8 +836,9 @@ pub async fn reopen(db: &D1Database, body: &Value) -> Res<Response> {
     if reopened == 1 {
         db::changes(sql!(
             db,
-            "INSERT INTO events (at, kind, book_id, lang, n) VALUES (?, 'reopened', ?, ?, ?)",
+            "INSERT INTO events (at, kind, book_id, lang, n) VALUES (?, ?, ?, ?, ?)",
             now,
+            kind,
             &book,
             &lang,
             n
