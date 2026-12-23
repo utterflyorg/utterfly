@@ -4121,7 +4121,7 @@ INSERT INTO editions (book_id, lang, priority) VALUES ('hansel-and-gretel','yi',
 INSERT INTO editions (book_id, lang, priority) VALUES ('hansel-and-gretel','is',2);
 INSERT INTO editions (book_id, lang, priority) VALUES ('hansel-and-gretel','mi',2);
 INSERT INTO editions (book_id, lang, priority) VALUES ('hansel-and-gretel','la',2);
-INSERT INTO books VALUES ('aesop','Æsop’s Fables','Aesop’s Fables','Aesop, translated by George Fyler Townsend',1867,'en','https://www.gutenberg.org/ebooks/21',11,3003,8);
+INSERT INTO books VALUES ('aesop','Æsop’s Fables','Thirty of Aesop’s Fables','Aesop, translated by George Fyler Townsend',1867,'en','https://www.gutenberg.org/ebooks/21',11,3003,8);
 INSERT INTO pages VALUES ('aesop',1,'','The Lion And The Mouse
 
 A LION was awakened from sleep by a Mouse running over his face. Rising up angrily, he caught him and was about to kill him, when the Mouse piteously entreated, saying: “If you would only spare my life, I would be sure to repay your kindness.” The Lion laughed and let him go. It happened shortly after this that the Lion was caught by some hunters, who bound him by strong ropes to the ground. The Mouse, recognizing his roar, came and gnawed the rope with his teeth, and set him free, exclaiming:

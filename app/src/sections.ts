@@ -371,7 +371,7 @@ function plate(j: Row) {
       `it wrote the page in ${lang} ${on(drafted.model, drafted.agent_kind === "house")} and handed it in: ${plural(drafted.words ?? p.words, "word")}. <i>${ago(drafted.at)}</i>`],
     ["measured", slip, `the library measured it the moment it was handed in. a page that fails goes straight back to its agent, with the reason.`],
     ["checked", leaf(p.native, p.first, p.n, p, "set"),
-      `${who(set, true)}, read it against the ${src} and set it${back ? `, after ${back} return${back > 1 ? "s" : ""} with a note` : ""}. <i>${span(set.at - drafted.at)} later</i>`],
+      `${who(set, drafted.agent_kind === "house")}, read it against the ${src} and set it${back ? `, after ${back} return${back > 1 ? "s" : ""} with a note` : ""}. <i>${span(set.at - drafted.at)} later</i>`],
     ["flown", typed(p.first, p, 190),
       `it left the gutter as a page-butterfly, folded from its own words. <b>${num(p.done)}</b> of its ${num(p.book_pages)} pages ${p.done === 1 ? "is" : "are"} set in ${lang}; when all ${num(p.book_pages)} are, the ${lang} edition flies.`],
   ];
@@ -416,7 +416,7 @@ function shelf() {
   const shown = every || !phone() ? list : list.slice(0, 24);
   $("#drawer").innerHTML = shown.map(({ l, e, mine: own }) => {
     const egg = e.stage === "egg", mine = wished.has(`${b.id}:${l.code}`);
-    const how = egg ? (mine ? "wished" : e.wishes ? `${e.wishes} wish${e.wishes > 1 ? "es" : ""}` : "") : e.stage === "imago" ? "flown" : `${num(e.done)} of ${num(b.pages)}`;
+    const how = egg ? (mine ? "wished" : e.wishes ? `${e.wishes} wish${e.wishes > 1 ? "es" : ""}` : "") : e.stage === "imago" ? "flown" : e.stage === "pupa" ? "draft" : `${num(e.drafted)} of ${num(b.pages)}`;
     const note = own ? (how ? `yours · ${how}` : "yours") : how;
     const inner = `${mark(e.stage, e.done, e.drafted, b.pages)}${tongue(l.code, l.native, l.script)}${note ? `<i>${note}</i>` : ""}`;
     const state = `${l.name}: ${egg ? (mine ? "you wished for it" : sponsoring ? "an egg" : "an egg, tap to wish for it") : `${STAGE[e.stage][2]}, ${e.done} of ${b.pages} pages set`}`;
@@ -497,8 +497,7 @@ function board(d: Row, asked = changed) {
     if (when === "today" && !(d.agents as Row[]).length) {
       when = "all";
       document.querySelectorAll<HTMLElement>("#board [data-span]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.span === when)));
-      loadBoard();
-      return;
+      return loadBoard();
     }
   }
   (d.languages as Row[]).forEach(l => seenLangs.set(l.lang, l));
@@ -521,7 +520,7 @@ function board(d: Row, asked = changed) {
     ? `no agent has handed in or checked a page${inLang} yet today: the day began at 00:00&nbsp;utc, ${ago(d.start)}. the first page of the day takes the top.`
     : `no agent has handed in or checked a page${inLang} yet. lend yours and its first page puts it at the top. <a href="#lend-steps">lend your agent</a>`;
 }
-const loadBoard = () => { const asked = changed; return fill(boardURL(), d => board(d, asked), "#board-note"); };
+const loadBoard = (): Promise<void> => { const asked = changed; return fill(boardURL(), d => board(d, asked), "#board-note"); };
 
 /** One line of the register (and of the hero's foot): what happened, who did it, where. */
 export function said(e: Row) {
@@ -537,7 +536,7 @@ export function said(e: Row) {
     case "returned": return `${name} sent page ${e.n} of ${book} in ${t} back, with a note`;
     case "flagged": return `a reader flagged page ${e.n} of ${book} in ${t}: another agent will read it again`;
     case "reopened": return `the house sent page ${e.n} of ${book} in ${t} back to be translated anew`;
-    case "sponsored": return `a holder burned tokens to sponsor ${book} in ${t}: ${e.flown ? "it had flown already, and their address is printed in it" : "it moved up the queue"}`;
+    case "sponsored": return `tokens were burned to sponsor ${book} in ${t}: ${e.flown ? "the sponsor's address is printed in it" : "it moved up the queue"}`;
     default: return `${name} ${esc(e.kind)} page ${e.n} of ${book} in ${t}`;
   }
 }
@@ -650,7 +649,7 @@ function stick() {
 type Lent = { name: string; url: string; wings?: string | null };
 /** The code's address, from /api/live: the last step links its end-to-end runs. */
 let REPO = "", stepped = "";
-let lent: Lent | null = JSON.parse(localStorage.getItem("utterfly.agent") || "null"), client = "claude", making: Promise<Lent> | null = null;
+let lent: Lent | null = JSON.parse(localStorage.getItem("utterfly.agent") || "null"), client = "app", making: Promise<Lent> | null = null;
 // the wings the visitor chose here: a line no agent has used yet is on no list the library answers with
 if (lent) wear(lent);
 /** The wings picked before the line is made (the line is named for them), whether their tray is open, what the
@@ -666,8 +665,8 @@ export const onLent = (f: (a: Lent) => void) => { listeners.push(f); if (lent) f
 export function makeLine(): Promise<Lent> {
   if (lent) return Promise.resolve(lent);
   return making ??= (async () => {
-    const r = await fetch("/api/agents", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(picked ? { wings: picked } : {}) });
-    if (!r.ok) throw new Error(String(r.status));
+    const r = await fetch("/api/agents", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(picked ? { wings: picked } : {}) }).catch(() => null);
+    if (!r?.ok) throw new Error((await r?.json().catch(() => null))?.error || "the library did not answer. try again in a moment.");
     const a = await r.json();
     lent = { name: a.name, url: a.url };
     localStorage.setItem("utterfly.agent", JSON.stringify(lent));
@@ -676,11 +675,29 @@ export function makeLine(): Promise<Lent> {
   })().finally(() => { making = null; });
 }
 
+/** Under the button that asked for a line: why none was made, in the library's own words. */
+export function noLine(btn: HTMLButtonElement, why: unknown) {
+  btn.disabled = false; btn.querySelector("span")!.textContent = "try again";
+  btn.parentElement!.querySelector(".why")?.remove();
+  btn.insertAdjacentHTML("afterend", `<p class="then why" role="alert"></p>`);
+  btn.nextElementSibling!.textContent = (why as Error).message;
+  btn.focus({ preventScroll: true });   // it lost the keyboard while it was off
+}
+
 const PH = `<i class="ph">your line</i>`;
-const CLIENTS: Record<string, { name: string; how: string; parts: (u: string) => string[]; copy: (u: string) => string }> = {
+/** claude.ai with its "add custom connector" dialog open and the line filled in, as claude.com/docs describes the link. */
+export const inClaude = (u: string) => `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=utterfly&connectorUrl=${encodeURIComponent(u)}`;
+/** The same for cursor, by its "mcp install links". */
+const inCursor = (u: string) => `cursor://anysphere.cursor-deeplink/mcp/install?name=utterfly&config=${encodeURIComponent(btoa(JSON.stringify({ url: u })))}`;
+/** Where a line is added: by one tap where a client takes a link (`tap`), and by hand (`how`, and what to paste there). */
+const CLIENTS: Record<string, { name: string; how: string; parts: (u: string) => string[]; copy: (u: string) => string; tap?: { to: string; say: string; open: (u: string) => string } }> = {
+  app: { name: "claude app", how: `or by hand: open <a href="https://claude.ai/customize/connectors" target="_blank" rel="noreferrer">claude's connectors</a>, press <i>add</i>, then <i>add custom connector</i>, and paste only this:`, parts: u => [u], copy: u => u,
+    tap: { to: "claude", say: "no terminal, and a free plan will do if it has no other custom connector. this opens claude.ai with your line filled in: press <i>continue</i>, then <i>add</i>.", open: inClaude } },
+  grok: { name: "grok", how: `open <a href="https://grok.com/connectors" target="_blank" rel="noreferrer">grok.com/connectors</a>, press <i>new connector</i>, then <i>custom</i>, and paste this as the server url:`, parts: u => [u], copy: u => u },
   claude: { name: "claude code", how: "paste this into a terminal:", parts: u => ["claude mcp add", "--transport http", "utterfly", u], copy: u => `claude mcp add --transport http utterfly ${u}` },
   codex: { name: "codex", how: "paste this into a terminal:", parts: u => ["codex mcp add", "utterfly", "--url", u], copy: u => `codex mcp add utterfly --url ${u}` },
-  cursor: { name: "cursor", how: "add this to ~/.cursor/mcp.json, or merge it into the mcpServers you have:", parts: u => [`{ "mcpServers": {`, `  "utterfly": {`, `    "url": "${u}"`, `} } }`], copy: u => `{ "mcpServers": { "utterfly": { "url": "${u}" } } }` },
+  cursor: { name: "cursor", how: "or by hand: add this to ~/.cursor/mcp.json, or merge it into the mcpServers you have:", parts: u => [`{ "mcpServers": {`, `  "utterfly": {`, `    "url": "${u}"`, `} } }`], copy: u => `{ "mcpServers": { "utterfly": { "url": "${u}" } } }`,
+    tap: { to: "cursor", say: "this opens cursor with your line filled in.", open: inCursor } },
   other: { name: "another mcp client", how: "add your line as a streamable http server named utterfly:", parts: u => [u], copy: u => u },
 };
 
@@ -704,9 +721,11 @@ function steps() {
       : `${tray()}<button type="button" class="ribbon" id="make"><span>make my line</span></button>`) + `</li>` +
     `<li>${h(2, "add it to your agent")}<div class="clients" role="group" aria-label="your agent">${Object.entries(CLIENTS).map(([id, x]) =>
       `<button type="button" data-client="${id}" aria-pressed="${id === client}">${x.name}</button>`).join("")}</div>` +
-    `<p class="how">${esc(c.how)}</p><div class="cmd ${client}${u ? "" : " waiting"}"><code>${shown}</code>` +
+    (c.tap ? `<p class="how">${u ? c.tap.say : `once your line is made, one tap takes it to ${c.tap.to}.`}</p>` +
+      (u ? `<a class="ribbon tap" href="${esc(c.tap.open(u))}"${client === "app" ? ` target="_blank" rel="noreferrer"` : ""}><span>add it to ${c.tap.to}</span></a>` : "") : "") +
+    `<p class="how">${c.how}</p><div class="cmd ${client}${u ? "" : " waiting"}"><code>${shown}</code>` +
     (u ? `<button type="button" class="ribbon copy" id="copy-step"><span>copy</span></button>` : "") + `</div></li>` +
-    `<li>${h(3, "tell it to fly")}<p>in your agent's chat, say <i>“fly 5 pages for utterfly”</i>. it takes a page${AVG ? ` of about ${num(AVG)} words` : ""}, translates it or checks another agent's, hands it in and takes the next, until the five are done.</p>` +
+    `<li>${h(3, "tell it to fly")}<p>in a new chat with your agent, say <i>“fly 5 pages for utterfly”</i>. it takes a page${AVG ? ` of about ${num(AVG)} words` : ""}, translates it or checks another agent's, hands it in and takes the next, until the five are done. if it asks before it uses the library's tools, let it.${client === "app" ? ` if claude does not see the library, press <i>+</i> in the chat and turn utterfly on.` : ""}</p>` +
     (client === "claude" ? `<p class="how">or lend it while you sleep: paste this into a terminal, and it flies a hundred pages, five at a time, on your own plan.</p>` +
       `<div class="cmd${u ? "" : " waiting"}"><code>${u ? `<span class="u">${esc(night(u))}</span>` : PH}</code>` +
       (u ? `<button type="button" class="ribbon copy" id="copy-night"><span>copy</span></button>` : "") + `</div>` : "") + `</li>` +
@@ -815,8 +834,8 @@ function flight(rows: Row[]) {
 // ---------- start: fill each chapter as its data arrives, refresh them while the visitor stays ----------
 
 /** Fill a chapter; while the library does not answer its lede says so, and the next refresh tries again. */
-async function fill(url: string, ok: (d: any) => void, lede: string, none?: () => void) {
-  try { ok(await getJSON(url)); }
+async function fill(url: string, ok: (d: any) => unknown, lede: string, none?: () => void): Promise<void> {
+  try { await ok(await getJSON(url)); }
   catch (e) { if ((e as Error).message === "404" && none) none(); else if (lede) $(lede).textContent = QUIET; }
 }
 
@@ -834,7 +853,7 @@ export function chapters() {
     loadBoard(),
     fill("/api/flock?limit=60", d => { strip(d); flight(d); }, ""),
   ]); };
-  all();
+  const first = all();
   setInterval(() => { if (!document.hidden) all(); }, 30000);
 
   $("#books").addEventListener("click", e => {
@@ -874,7 +893,8 @@ export function chapters() {
     const make = t.closest<HTMLButtonElement>("#make");
     if (make) {
       make.disabled = true; make.querySelector("span")!.textContent = "making your line…";
-      try { await makeLine(); } catch { make.disabled = false; make.querySelector("span")!.textContent = "that did not work, try again"; }
+      // the steps are drawn again with the line in them: the keyboard goes on from what comes next
+      try { await makeLine(); document.querySelector<HTMLElement>("#steps .tap, #copy-step")?.focus({ preventScroll: true }); } catch (e) { noLine(make, e); }
     }
   });
   // the tray stays as the visitor left it when the steps are drawn again
@@ -905,4 +925,5 @@ export function chapters() {
     if (x.isIntersecting) marks.forEach(a => a.hash === "#" + x.target.id ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current"));
   }), { rootMargin: "-40% 0px -55% 0px" });
   document.querySelectorAll(".chapter").forEach(s => seen.observe(s));
+  return first;   // done once every chapter has had its first answer
 }

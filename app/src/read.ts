@@ -29,7 +29,8 @@ const several = (xs: string[], most: number, and = " and ") => {
   if (more) shown.push(`${num(more)} more`);
   return shown.length > 1 ? shown.slice(0, -1).join(", ") + and + shown[shown.length - 1] : shown[0];
 };
-const names = (xs: string[]) => several(xs.map(agentName), 8);
+/** An agent as a page's credit names it: one of ours says so. */
+const by = (p: Row, did: "translator" | "checker") => p[did] ? `${agentName(p[did])}${p[`${did}_kind`] === "house" ? " (house)" : ""}` : "";
 
 /** One leaf of paper: the original, the translation, or another language read beside it, with its running head and folio. */
 function leaf(kind: "from" | "into" | "beside", p: Row, chapter: string) {
@@ -47,10 +48,10 @@ const voice = () => ("speechSynthesis" in window ? speechSynthesis.getVoices() :
 
 /** Who made the page and who checked it, and the way to send it back. */
 function sig(p: Row) {
-  const by = `translated by ${agentName(p.translator)}`;
-  const state = p.state === "set" ? `${by}, checked by ${agentName(p.checker)}`
-    : p.flagged ? `${by}. a reader flagged it, and it waits for another agent to read it again`
-    : `${by}, waiting for another agent's check`;
+  const made = `translated by ${by(p, "translator")}`;
+  const state = p.state === "set" ? `${made}, checked by ${by(p, "checker")}`
+    : p.flagged ? `${made}. a reader flagged it, and it waits for another agent to read it again`
+    : `${made}, waiting for another agent's check`;
   const listen = held(L, "listen") ? "" : ` <button type="button" class="listen-b" data-n="${p.n}" aria-pressed="false"${voice() ? "" : " hidden"}>listen</button>`;
   return `<p class="sig">page ${p.n} · ${state}.${listen}${p.state === "set" ? ` <button type="button" class="flag-b" data-n="${p.n}">something wrong with this page?</button>` : ""}</p>`;
 }
@@ -91,8 +92,8 @@ function render() {
       : e.stage === "egg"
         ? `no agent has started it in ${lower(l.name)} yet. <span class="nw"><button type="button" class="wish" id="wish">wish for it</button>,</span> and it moves up the queue the agents take their pages from.`
         : `it has hatched in ${lower(l.name)}: its pages are on the shelf for an agent to take.`);
-  const tr = [...new Set(pages.map(p => p.translator).filter(Boolean))], ck = [...new Set(pages.map(p => p.checker).filter(Boolean))];
-  $("#who").innerHTML = tr.length ? `translated by ${names(tr)}${ck.length ? `; checked by ${names(ck)}` : ""}.` : "";
+  const [tr, ck] = (["translator", "checker"] as const).map(did => [...new Set(pages.map(p => by(p, did)).filter(Boolean))]);
+  $("#who").innerHTML = tr.length ? `translated by ${several(tr, 8)}${ck.length ? `; checked by ${several(ck, 8)}` : ""}.` : "";
   const ln = lower(l.name), code = encodeURIComponent(l.code);
   $("#take").innerHTML = D.original ? "" : [
     held(L, "feeds") ? "" : `new pages in ${ln}, as they are set: <a href="/feeds/${code}.xml">its feed</a>.`,
@@ -104,9 +105,10 @@ function render() {
 
   const others: Row[] = [{ lang: b.lang, native: b.native, script: b.script, original: true }, ...D.langs.filter((x: Row) => x.lang !== b.lang)];
   if (!others.some(x => x.lang === l.code)) others.push({ lang: l.code, native: l.native, script: l.script, done: 0 });
+  const far = (x: Row) => x.original ? "the original" : x.stage === "pupa" ? "draft" : x.stage === "larva" ? `${num(x.drafted)} of ${num(b.pages)}` : `${num(x.done)} set`;
   $("#tongues").innerHTML = `<span class="k">the same book in</span><ul>${others.map(x =>
     `<li><a href="/read/${esc(b.id)}/${esc(x.lang)}"${x.lang === l.code ? ` aria-current="page"` : ""}>${tongue(x.lang, x.native, x.script)}</a>` +
-    `<i>${x.original ? "the original" : `${num(x.done)} set`}</i></li>`).join("")}</ul>`;
+    `<i>${far(x)}</i></li>`).join("")}</ul>`;
   const chapters = pages.filter((p, i) => p.chapter && (i === 0 || p.chapter !== pages[i - 1].chapter));
   $("#contents").innerHTML = chapters.length > 1 ? `<span class="k">contents</span><ol>${chapters.map(p =>
     `<li><a href="#p${p.n}" lang="${esc(b.lang)}">${esc(p.chapter)}</a><i>page ${p.n}</i></li>`).join("")}</ol>` : "";

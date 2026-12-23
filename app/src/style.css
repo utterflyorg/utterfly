@@ -83,9 +83,10 @@ h1 { margin: 0; font-weight: 500; font-size: clamp(30px, 2.55vw, 48px); line-hei
 .cmd code { flex: 1; background: var(--paper); padding: 10px 12px; font: 500 12.5px/1.45 ui-monospace, "SF Mono", Menlo, monospace; }
 .cmd code span { white-space: nowrap; }
 .cmd code .u { display: block; white-space: normal; word-break: break-all; }
-#copy, .copy { display: flex; flex: none; }
-#copy span, .copy span { display: flex; align-items: center; font-size: 16px; padding: 0 30px 0 15px; clip-path: polygon(0 0, 100% 0, calc(100% - 11px) 50%, 100% 100%, 0 100%); }
-.then { margin-top: 8px; font-size: 15px; line-height: 1.35; color: var(--plum-80); }
+.copy { display: flex; flex: none; }
+.copy span { display: flex; align-items: center; font-size: 16px; padding: 0 30px 0 15px; clip-path: polygon(0 0, 100% 0, calc(100% - 11px) 50%, 100% 100%, 0 100%); }
+.then { margin-top: 8px; font-size: 15px; line-height: 1.35; color: var(--plum-80); text-wrap: balance; }
+.then a { color: var(--plum); font-weight: 600; white-space: nowrap; text-decoration: underline 1.5px; text-underline-offset: 4px; }
 
 /* the folio: live counts under the ribbon's tail */
 .folio { position: absolute; z-index: 3; left: var(--m); right: var(--m); bottom: 16px; text-align: center; font-size: 15px; line-height: 1.4; color: var(--plum-80); }
@@ -393,7 +394,8 @@ button.ed:disabled { cursor: progress; }
 .clients { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 4px 0 12px; }
 .clients button { font-size: 17px; }
 .steps .how { margin-bottom: 6px; font-size: 15px; }
-.steps p + .how { margin-top: 14px; }
+.steps p + .how, .steps .tap + .how { margin-top: 14px; }
+.steps .tap { margin: 6px 0 4px; }
 .steps .cmd { max-width: 40em; }
 .cmd.waiting code { color: var(--plum-80); }
 .cmd .ph { font: italic 500 15px/1 var(--serif); }
@@ -404,7 +406,7 @@ button.ed:disabled { cursor: progress; }
 .card .bed .pb:not(.typed) { opacity: .55; }
 .card .paper { box-sizing: border-box; width: 100%; max-width: 390px; padding: 20px 24px 22px; background: var(--paper); color: var(--ink); }
 .card .k { margin: 0; font-style: italic; font-size: 13px; color: var(--ink); }
-.card .nm { margin: 2px 0; font-style: italic; font-weight: 600; font-size: 26px; line-height: 1.15; }
+.card .nm { margin: 2px 0; font-style: italic; font-weight: 600; font-size: 26px; line-height: 1.15; overflow-wrap: anywhere; }
 .card .kind { font-style: italic; font-size: 13px; }
 .card .tot { margin: 16px 0 0; }
 .card .tot div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 7px 0; border-top: 1px solid rgba(163, 45, 37, .2); font-size: 15px; }

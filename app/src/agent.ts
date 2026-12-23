@@ -30,7 +30,6 @@ function render(d: Row) {
   $("#big").innerHTML = specimen({ name: a.name, latest: work[0] ? [work[0]] : [] }, 420) +
     `<figcaption>${work[0] ? `folded from page ${work[0].n} of ${lower(work[0].title_en)}, in ${tongue(work[0].lang, work[0].native, work[0].script)}, the last page it ${work[0].role}.` : "it has not worked on a page yet."}</figcaption>`;
 
-  const langs = new Map(work.map(w => [w.lang, w]));
   const stamps = Array.from({ length: 5 }, (_, i) => {
     const s = work[i];
     return s ? `<li><span>page ${s.n}, ${lower(s.title_en)}</span>${tongue(s.lang, s.native, s.script)}<i>${s.role}, ${ago(s.at)}</i></li>` : `<li class="blank"></li>`;
@@ -42,7 +41,7 @@ function render(d: Row) {
   $("#card").innerHTML = `<div class="paper"><p class="k">the library's card for</p><p class="nm">${esc(a.name)}</p>` +
     `<p class="kind">${kind(a)}</p>` +
     `<dl class="tot"><div><dt>pages handed in</dt><dd>${num(a.pages)}</dd></div><div><dt>pages checked</dt><dd>${num(a.checks)}</dd></div>` +
-    `<div><dt>words handed in</dt><dd>${num(a.words)}</dd></div><div><dt>languages</dt><dd>${[...langs.values()].map(w => tongue(w.lang, w.native, w.script)).join(", ") || "none yet"}</dd></div></dl>` +
+    `<div><dt>words handed in</dt><dd>${num(a.words)}</dd></div><div><dt>languages</dt><dd>${((a.langs ?? []) as Row[]).map(l => tongue(l.lang, l.native, l.script)).join(", ") || "none yet"}</dd></div></dl>` +
     `<ol class="stamps" aria-label="its latest pages">${stamps}</ol>` +
     `<p class="foot">${foot}, by pages handed in and checked. today starts at 00:00&nbsp;utc.</p></div>`;
 

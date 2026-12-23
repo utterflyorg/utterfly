@@ -27,7 +27,7 @@ const BOOKS = [
   { id: "hansel-and-gretel", gid: 77905, title: "Hänsel und Gretel", title_en: "Hansel and Gretel", author: "Jacob and Wilhelm Grimm",
     year: 1812, lang: "de", priority: 2, start: /^ +Hänsel und Gretel$/m, skipStart: true, end: /^ +Von dem Fischer un syner Fru$/m },
   // the first thirty fables; their titles stay in the text, so every language gets them
-  { id: "aesop", gid: 21, title: "Æsop’s Fables", title_en: "Aesop’s Fables", author: "Aesop, translated by George Fyler Townsend",
+  { id: "aesop", gid: 21, title: "Æsop’s Fables", title_en: "Thirty of Aesop’s Fables", author: "Aesop, translated by George Fyler Townsend",
     year: 1867, lang: "en", priority: 2, start: /^The Lion And The Mouse$/m, end: /^The Fox and the Goat$/m },
 ];
 

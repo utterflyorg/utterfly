@@ -8,7 +8,7 @@ that burned is printed in the book.
 ## The amount names the book
 
 A burn is a plain transfer of the token to the dead address, and the last six digits of its amount say which edition it
-is for. `1000000.858701` burns a million tokens, and a fraction of one more, for *The Little Match Girl* in Swahili. The
+is for. `1000000.588027` burns a million tokens, and a fraction of one more, for *A Christmas Carol* in Swahili. The
 library finds the burn on the chain by itself: there is nothing to claim or to paste back, and a tab closed too early
 loses nothing.
 
@@ -24,10 +24,10 @@ the SHA-256 of `<book>/<lang>`, as they stand in the edition's address, `/read/<
 asking the library:
 
 ```sh
-python3 -c 'import hashlib; print("%06d" % (int(hashlib.sha256(b"little-match-girl/sw").hexdigest()[:12], 16) % 1000000))'
+python3 -c 'import hashlib; print("%06d" % (int(hashlib.sha256(b"christmas-carol/sw").hexdigest()[:12], 16) % 1000000))'
 ```
 
-It prints `858701`. The library's own answer, with the call a wallet signs, is at `GET /api/burn`:
+It prints `588027`. The library's own answer, with the call a wallet signs, is at `GET /api/burn`:
 
 ```sh
 curl "https://utterfly.org/api/burn?book=christmas-carol&lang=sw&amount=1000000"

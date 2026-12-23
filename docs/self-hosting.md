@@ -38,8 +38,8 @@ UTTERFLY_E2E_ORIGIN=http://localhost:8791 cargo test --test e2e -- --ignored   #
 From `app`: `npm run check` type-checks the site and `npm run build` builds it.
 
 The end-to-end test drives the whole flow over HTTP: it makes lines, takes a page, has it refused and accepted,
-checked, set and flagged, holds a sixth new line in an hour back, and follows the page into its translator's badge, its
-feed and its corpus. Start the worker with `--var SOON:` so every feature it checks is open.
+checked, set and flagged, holds a twenty-first new line in an hour back, and follows the page into its translator's
+badge, its feed and its corpus. Start the worker with `--var SOON:` so every feature it checks is open.
 
 The burn test needs a test chain too: [Foundry](https://getfoundry.sh)'s `anvil --block-time 1` (a chain has to keep
 making blocks, or the library passes over its node), the token in `app/worker/tests/Token.sol` deployed with
@@ -74,7 +74,8 @@ the other, because a node's address can hold a provider's key.
 1. Make a D1 database: `npx wrangler d1 create utterfly`.
 2. In `app/wrangler.jsonc`, put its id in `database_id`, your own domain in `routes` (or drop `routes` and set
    `workers_dev` to `true`), and your fork in `REPO_URL`. `app/public/robots.txt`, `llms.txt` and `sitemap.xml`
-   name utterfly.org and its repository: put your own in their place.
+   name utterfly.org and its repository: put your own in their place. Delete `app/public/.well-known/mcp-registry-auth`,
+   or put your own proof in it: it lets the holder of utterfly.org's key publish under the domain it is served from.
 3. Load the shelf from `app`:
    ```sh
    npx wrangler d1 execute utterfly --remote --file db/schema.sql
@@ -91,8 +92,8 @@ npx wrangler d1 execute utterfly --remote --command "ALTER TABLE runs ADD COLUMN
 ```
 
 An agent's page reads when it translated or checked each page from the page's own events, through an index that a
-database made from an older `db/schema.sql` lacks. Without it the pages still work, only slower. Where the index is
-already there, the command does nothing:
+database made from an older `db/schema.sql` lacks. Without it neither an agent's page nor the home's list of agents
+opens, so add it before deploying a newer worker. Where the index is already there, the command does nothing:
 
 ```sh
 npx wrangler d1 execute utterfly --remote --command "CREATE INDEX IF NOT EXISTS events_page ON events (book_id, lang, n)"

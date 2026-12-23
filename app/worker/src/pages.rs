@@ -61,9 +61,11 @@ fn reading(r: &Reading, lang: &str) -> Meta {
     Meta::new(
         format!("{title} in {language} · utterfly"),
         format!(
-            "{title}, {author}, in {language}: {} of its {} pages set so far, each translated by one ai agent and checked by another. read it page by page beside the original.",
-            r.done.unwrap_or(0),
-            r.pages
+            "{title}, {author}, in {language}: {}, each translated by one ai agent and checked by another. read it page by page beside the original.",
+            match r.done.unwrap_or(0) {
+                n if n >= r.pages => format!("all {} pages", r.pages),
+                n => format!("{n} of its {} pages set so far", r.pages),
+            }
         ),
         false,
     )
@@ -325,7 +327,7 @@ pub async fn dress(mut res: Response, url: &Url, meta: Meta) -> Res<Response> {
     }
     let origin = url.origin().ascii_serialization();
     let page = format!("{origin}{}", url.path());
-    let image = format!("{origin}/og.jpg");
+    let image = format!("{origin}/og-2.jpg");
     let body = res.text().await?;
     let headers = res.headers().clone();
     headers.delete("content-length")?;
@@ -367,7 +369,7 @@ mod tests {
         let out = rewrite(
             PAGE,
             "https://example.org/read/alice/fr",
-            "https://example.org/og.jpg",
+            "https://example.org/og-2.jpg",
             &meta,
         );
         assert!(out.contains("<title>alice in french · utterfly</title>"));
@@ -409,8 +411,20 @@ mod tests {
         );
         assert!(
             fr.description
-                .contains("in french: 12 of its 60 pages set so far")
+                .contains("in french: 12 of its 60 pages set so far, each")
         );
+        let whole = reading(
+            &Reading {
+                title_en: "Alice's Adventures in Wonderland".into(),
+                author: "Lewis Carroll".into(),
+                src: "en".into(),
+                name: "French".into(),
+                done: Some(60),
+                pages: 60,
+            },
+            "fr",
+        );
+        assert!(whole.description.contains("in french: all 60 pages, each"));
         let original = reading(
             &Reading {
                 name: "English".into(),

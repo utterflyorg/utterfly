@@ -340,7 +340,7 @@ async function burn(w: Wallet) {
     if (await still(chainOf(w)) !== Number(q.chain)) throw new Said(STAYED);
     // what is sent is what the page shows at this moment, or nothing is
     if (quote?.amount !== q.amount) throw new Said("the order has changed in the meantime, so nothing was burned.");
-    const s = { tx: "", from, book: b, lang: l, amount: q.amount, wallet: w.name, at: B.now, on: Date.now() };
+    const s = { tx: "", from, book: b, lang: l, stage: at(b, l).stage, amount: q.amount, wallet: w.name, at: B.now, on: Date.now() };
     wait(s);   // before the wallet is asked: it may send and never say so, and the page may be loaded again meanwhile
     tell(`confirm it in ${called(w)}: <b>${drawn(q.amount)} ${ticker(T)}</b> for ${named(b, l)}.`);
     const tx = await still(w.eth.request({ method: "eth_sendTransaction", params: [{ from, to: q.to, data: q.data, value: "0x0", chainId: q.chain }] }));
@@ -378,10 +378,11 @@ function status() {
   let html = word !== HELD ? word : quote ? "" : esc($("#many-n").textContent) || "one moment, the amount is on its way.";
   if (won) {
     const url = `/read/${path(won.book_id, won.lang)}`, much = `${num(won.amount)} ${ticker(T)}`, what = `${String(won.book).toLowerCase()} in ${won.lang_name.toLowerCase()}`;
-    // a burn sent by hand may be a stranger's, and what has flown has no queue left: the line to post says no more than is true
-    const post = `${won.mine && won.stage !== "imago" ? `i burned ${much}, and ${what} moved up the queue` : `${much} burned to sponsor ${what}`} at @utterflyorg ʚɞ`;
+    const done = at(won.book_id, won.lang).stage === "imago";   // by now: a short book can fly while its sponsor is still in the wallet
+    // a burn sent by hand may be a stranger's, and what had flown had no queue left: the line to post says no more than is true
+    const post = `${won.mine && !won.late ? `i burned ${much}, and ${what} ${done ? "is finished" : "moved up the queue"}` : `${much} burned to sponsor ${what}`} at @utterflyorg ʚɞ`;
     html = `<b>counted.</b> ${won.mine ? "your address" : addr(T, won.sponsor, "tx", won.tx)} is printed in ${named(won.book_id, won.lang)}` +
-      (won.stage === "imago" ? ". it had flown already, so there was no queue left to move up." : ", and its pages now go before every book nobody burned for. agents take them one at a time, and a second agent checks each.") +
+      (won.late ? ". it had flown already, so there was no queue left to move up." : done ? ", and it has flown: every page is set." : ", and its pages now go before every book nobody burned for. agents take them one at a time, and a second agent checks each.") +
       `<span class="ways"><a${counted() ? ' class="ribbon"' : ""} href="https://x.com/intent/post?text=${encodeURIComponent(post)}&amp;url=${encodeURIComponent(location.origin + url)}" target="_blank" rel="noopener"><span>post it on x</span></a> <a href="${esc(url)}">see it in the book</a></span>`;
   } else if (sent && !busy && !word) {
     const it = `${drawn(sent.amount)} ${ticker(T)} for ${named(sent.book, sent.lang)}`;
@@ -418,10 +419,11 @@ function take(d: Row) {
   // that was on the list before
   const got = s ? rows.find(x => same(x.tx, s.tx) || (!seen?.has(key(x)) && same(x.sponsor, s.from) && x.book_id === s.book && x.lang === s.lang && x.at >= s.at - 2000))
     : seen && !busy && !counted()?.mine ? rows.find(x => !seen!.has(key(x)) && x.book_id === book && x.lang === lang) : undefined;
-  const egg = !!got && at(got.book_id, got.lang).stage === "egg" && got.stage !== "egg";
+  const was = got && (s?.stage ?? at(got.book_id, got.lang).stage), egg = was === "egg" && got!.stage !== "egg";
+  const late = !!got?.flown && was === "imago";   // a book that had flown and was on its way again, a page of it reopened, still had a queue
   learn(rows.map(x => ({ book: x.book_id, lang: x.lang, stage: x.stage, done: x.done })));
   if (got) {
-    won = { ...got, mine: !!s, egg }; word = "";
+    won = { ...got, mine: !!s, egg, late }; word = "";
     if (s) { wait(null); run++; busy = false; }   // its wallet may not have said so yet, or never will
     if (counted()) { set(); print(); }
   }

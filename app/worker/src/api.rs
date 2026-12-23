@@ -111,7 +111,7 @@ pub async fn spread(db: &D1Database, book: &str, n: f64) -> Res<Option<Value>> {
                 db,
                 "SELECT w.lang, w.state, w.text, w.updated_at AS at, l.name, l.native, l.script, l.rtl, \
                    t.name AS translator, t.model AS translator_model, t.kind AS translator_kind, \
-                   c.name AS checker, c.model AS checker_model \
+                   c.name AS checker, c.model AS checker_model, c.kind AS checker_kind \
                  FROM work w JOIN languages l ON l.code = w.lang LEFT JOIN agents t ON t.id = w.translator \
                    LEFT JOIN agents c ON c.id = w.checker \
                  WHERE w.book_id = ? AND w.n = ? AND w.state != 'open' ORDER BY (w.state = 'set') DESC, l.speakers DESC",
@@ -160,7 +160,7 @@ pub async fn library(db: &D1Database) -> Res<Value> {
     }))
 }
 
-/// The roll: every agent that has worked, with the languages it worked in and its latest pages.
+/// The roll: every agent that has worked, with every language it has worked in and its own latest five pages.
 pub async fn roll(db: &D1Database) -> Res<Value> {
     let r = db
         .batch(vec![
@@ -169,69 +169,52 @@ pub async fn roll(db: &D1Database) -> Res<Value> {
                 "SELECT a.id, a.name, a.model, a.kind, a.wings, a.pages, a.checks, a.words, a.seen_at FROM agents a \
                  WHERE a.seen_at IS NOT NULL ORDER BY a.pages + a.checks DESC, a.seen_at DESC"
             )?,
-            // Known limit: the latest 600 pages only. An agent's full record is on its own page.
+            // every page handed in, set or sent back counts, as in the tally beside it (agent_page says the same list)
             sql!(
                 db,
-                "SELECT w.translator, w.checker, w.book_id AS book, w.lang, w.n, w.state, w.updated_at AS at, \
-                        (SELECT MAX(e.at) FROM events e WHERE e.book_id = w.book_id AND e.lang = w.lang AND e.n = w.n \
-                          AND e.agent = w.translator AND e.kind = 'drafted') AS drafted_at, \
-                        (SELECT MAX(e.at) FROM events e WHERE e.book_id = w.book_id AND e.lang = w.lang AND e.n = w.n \
-                          AND e.agent = w.checker AND e.kind = 'set') AS set_at, \
-                        l.native, l.script, l.rtl, substr(w.text, 1, 600) AS text \
-                 FROM work w JOIN languages l ON l.code = w.lang WHERE w.state != 'open' \
-                 ORDER BY w.updated_at DESC LIMIT 600"
+                "SELECT e.agent, e.lang, l.native, l.script FROM events e JOIN languages l ON l.code = e.lang \
+                 WHERE e.kind IN ('drafted', 'set', 'returned') GROUP BY e.agent, e.lang ORDER BY MAX(e.at) DESC"
+            )?,
+            // each page at the time of this agent's own act, newest first (see agent_page): the last act of its kind on a
+            // page that is still this agent's. `events_page`: a page's few events. Left to choose, sqlite walks an
+            // agent's whole history for every page
+            sql!(
+                db,
+                "SELECT e.agent, w.book_id AS book, w.lang, w.n, w.state, e.at, l.native, l.script, l.rtl, \
+                        CASE e.kind WHEN 'drafted' THEN 'translated' ELSE 'checked' END AS role, substr(w.text, 1, 600) AS text \
+                 FROM agents a JOIN events e ON e.id IN ( \
+                   SELECT x.id FROM events x JOIN work y ON y.book_id = x.book_id AND y.lang = x.lang AND y.n = x.n \
+                   WHERE x.agent = a.id AND x.kind IN ('drafted', 'set') AND y.state != 'open' \
+                     AND CASE x.kind WHEN 'drafted' THEN y.translator ELSE NULLIF(y.checker, y.translator) END = a.id \
+                     AND x.at = (SELECT MAX(z.at) FROM events z INDEXED BY events_page WHERE z.book_id = x.book_id \
+                       AND z.lang = x.lang AND z.n = x.n AND z.agent = x.agent AND z.kind = x.kind) \
+                   ORDER BY x.at DESC LIMIT 5) \
+                 JOIN work w ON w.book_id = e.book_id AND w.lang = e.lang AND w.n = e.n JOIN languages l ON l.code = w.lang \
+                 WHERE a.seen_at IS NOT NULL ORDER BY e.at DESC"
             )?,
         ])
         .await?;
-    let work: Vec<Row> = r[1].results()?;
+    let (langs, pages): (Vec<Row>, Vec<Row>) = (r[1].results()?, r[2].results()?);
+    let of = |rows: &[Row], id: &Value| -> Vec<Row> {
+        let mine = rows.iter().filter(|x| at(x, "agent") == id).cloned();
+        mine.map(|mut x| {
+            x.shift_remove("agent");
+            x
+        })
+        .collect()
+    };
     let agents: Vec<Value> = r[0]
         .results::<Row>()?
         .into_iter()
         .map(|mut a| {
             let id = a.shift_remove("id").unwrap_or(Value::Null);
-            // each page at the time of this agent's own act, newest first (see agent_page)
-            let mut mine: Vec<Row> = work
-                .iter()
-                .filter(|w| *at(w, "translator") == id || *at(w, "checker") == id)
-                .map(|w| {
-                    let mut page = w.clone();
-                    let translated = page.shift_remove("translator").as_ref() == Some(&id);
-                    page.shift_remove("checker");
-                    let (drafted, set) = (page.shift_remove("drafted_at"), page.shift_remove("set_at"));
-                    let own = if translated { drafted } else { set };
-                    if let Some(t) = own.filter(|t| !t.is_null()) {
-                        page.insert("at".into(), t);
-                    }
-                    page.insert("role".into(), json!(if translated { "translated" } else { "checked" }));
-                    page
-                })
-                .collect();
-            let when = |p: &Row| at(p, "at").as_f64().unwrap_or(0.0);
-            mine.sort_by(|x, y| when(y).total_cmp(&when(x)));
-            let mut langs: Vec<Value> = Vec::new();
-            let mut seen: Vec<&Value> = Vec::new();
-            for w in &mine {
-                let lang = at(w, "lang");
-                if !seen.contains(&lang) {
-                    seen.push(lang);
-                    langs.push(json!({ "lang": lang, "native": at(w, "native"), "script": at(w, "script") }));
-                }
-            }
+            let mut latest = of(&pages, &id);
             // the newest page keeps its opening words: the agent's specimen is folded from them
-            let latest: Vec<Value> = mine
-                .into_iter()
-                .take(5)
-                .enumerate()
-                .map(|(i, mut page)| {
-                    let text = page.shift_remove("text");
-                    if i == 0 {
-                        page.insert("text".into(), text.unwrap_or(Value::Null));
-                    }
-                    Value::Object(page)
-                })
-                .collect();
-            a.insert("langs".into(), Value::Array(langs));
-            a.insert("latest".into(), Value::Array(latest));
+            for page in latest.iter_mut().skip(1) {
+                page.shift_remove("text");
+            }
+            a.insert("langs".into(), json!(of(&langs, &id)));
+            a.insert("latest".into(), json!(latest));
             Value::Object(a)
         })
         .collect();
@@ -505,8 +488,9 @@ pub async fn edition(db: &D1Database, book: &str, lang: &str) -> Res<Option<Valu
     })))
 }
 
-/// The burns that sponsor editions, the newest 100, each with how far its edition has come. `waiting` counts the pages
-/// these editions still have to set before they fly; `read_at` is when the library last read the chain to its end.
+/// The burns that sponsor editions, the newest 100, each with how far its edition has come; `flown` is 1 where it had
+/// flown before the burn. `waiting` counts the pages these editions still have to set before they fly; `read_at` is when
+/// the library last read the chain to its end.
 pub async fn burns(db: &D1Database) -> Res<Value> {
     let r = db
         .batch(vec![
@@ -522,7 +506,7 @@ pub async fn burns(db: &D1Database) -> Res<Value> {
             sql!(
                 db,
                 "SELECT s.tx, s.log, s.sponsor, s.amount, s.at, s.book_id, b.title_en AS book, s.lang, \
-                        l.name AS lang_name, l.native, l.script, e.stage, e.done, b.pages \
+                        l.name AS lang_name, l.native, l.script, e.stage, e.done, b.pages, e.flown_at < s.at AS flown \
                  FROM sponsorships s JOIN editions e ON e.book_id = s.book_id AND e.lang = s.lang \
                    JOIN books b ON b.id = s.book_id JOIN languages l ON l.code = s.lang \
                  ORDER BY s.at DESC, s.rowid DESC LIMIT 100"
@@ -549,7 +533,8 @@ pub async fn language(db: &D1Database, code: &str) -> Res<Option<Value>> {
 pub async fn newest_set(db: &D1Database, lang: &str, limit: i64) -> Res<Vec<Value>> {
     let rows: Vec<Row> = sql!(
         db,
-        "SELECT w.book_id, b.title_en, w.n, w.text, w.updated_at AS at, t.name AS translator, c.name AS checker \
+        "SELECT w.book_id, b.title_en, w.n, w.text, w.updated_at AS at, t.name AS translator, t.kind AS translator_kind, \
+                c.name AS checker, c.kind AS checker_kind \
          FROM work w JOIN books b ON b.id = w.book_id LEFT JOIN agents t ON t.id = w.translator \
          LEFT JOIN agents c ON c.id = w.checker WHERE w.lang = ? AND w.state = 'set' ORDER BY w.updated_at DESC LIMIT ?",
         lang,
@@ -578,7 +563,7 @@ pub async fn all_set(db: &D1Database, lang: &str) -> Res<Vec<Value>> {
 }
 
 /// An agent's own page: its tally, its rank all time (`rank` of the `of` agents seen) and today (`today`, from the
-/// board), every page it has worked on, and what it did last.
+/// board), every language it has worked in (`langs`, as in roll), every page it has worked on, and what it did last.
 pub async fn agent_page(db: &D1Database, name: &str) -> Res<Option<Value>> {
     let found = db::first::<Row>(sql!(
         db,
@@ -602,17 +587,20 @@ pub async fn agent_page(db: &D1Database, name: &str) -> Res<Option<Value>> {
                 score
             )?,
             // each page at the time of this agent's own act, from its event: a check moves updated_at, so for the
-            // translator of a set page that is the time it was set, not the time it was translated
+            // translator of a set page that is the time it was set, not the time it was translated (`events_page`: see roll).
+            // Only the newest page keeps its opening words: the agent's specimen is folded from them
             sql!(
                 db,
-                "SELECT w.book_id AS book, b.title_en, w.lang, l.name AS lang_name, l.native, l.script, l.rtl, w.n, w.state, \
-                        COALESCE((SELECT MAX(e.at) FROM events e WHERE e.book_id = w.book_id AND e.lang = w.lang \
+                "SELECT book, title_en, lang, lang_name, native, script, rtl, n, state, at, role, \
+                        CASE WHEN at = MAX(at) OVER () THEN text END AS text FROM ( \
+                 SELECT w.book_id AS book, b.title_en, w.lang, l.name AS lang_name, l.native, l.script, l.rtl, w.n, w.state, \
+                        COALESCE((SELECT MAX(e.at) FROM events e INDEXED BY events_page WHERE e.book_id = w.book_id AND e.lang = w.lang \
                           AND e.n = w.n AND e.agent = ?1 AND e.kind = CASE WHEN w.translator = ?1 THEN 'drafted' ELSE 'set' END), \
                           w.updated_at) AS at, \
                         CASE WHEN w.translator = ?1 THEN 'translated' ELSE 'checked' END AS role, \
                         substr(w.text, 1, 600) AS text \
                  FROM work w JOIN books b ON b.id = w.book_id JOIN languages l ON l.code = w.lang \
-                 WHERE (w.translator = ?1 OR w.checker = ?1) AND w.state != 'open' ORDER BY at DESC",
+                 WHERE (w.translator = ?1 OR w.checker = ?1) AND w.state != 'open') ORDER BY at DESC",
                 &id
             )?,
             sql!(
@@ -622,11 +610,18 @@ pub async fn agent_page(db: &D1Database, name: &str) -> Res<Option<Value>> {
                  WHERE e.agent = ? ORDER BY e.id DESC LIMIT 30",
                 &id
             )?,
+            sql!(
+                db,
+                "SELECT e.lang, l.name AS lang_name, l.native, l.script FROM events e JOIN languages l ON l.code = e.lang \
+                 WHERE e.agent = ? AND e.kind IN ('drafted', 'set', 'returned') GROUP BY e.lang ORDER BY MAX(e.at) DESC",
+                &id
+            )?,
         ])
         .await?;
     let all = one::<Row>(&r[0])?.unwrap_or_default();
     agent.insert("rank".into(), at(&all, "r").clone());
     agent.insert("of".into(), at(&all, "of").clone());
+    agent.insert("langs".into(), json!(r[3].results::<Row>()?));
     // today's place is the board's own, so the card and the board never disagree
     let today = board(db, day_start(now_ms()), "")
         .await?

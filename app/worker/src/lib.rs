@@ -508,6 +508,20 @@ async fn route(mut req: Request, env: &Env, ctx: &Context, url: &Url) -> Res<Res
     if path == "/" {
         return pages::dress(assets.fetch_request(req).await?, url, pages::home()).await;
     }
+    // the asset server answers an address it does not know with the home page. a client that looks here for a sign-in, or
+    // for a proof, has to hear that there is none
+    if path.starts_with("/.well-known/") {
+        let res = assets.fetch_request(req).await?;
+        let home = res
+            .headers()
+            .get("Content-Type")?
+            .is_some_and(|t| t.starts_with("text/html"));
+        return if home {
+            respond(&json!({ "error": "not found" }), 404)
+        } else {
+            Ok(res)
+        };
+    }
     let part = |i: usize| {
         path.split('/')
             .nth(i)
@@ -578,7 +592,12 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> worker::Result<Response>
         Ok(res) => Ok(res),
         Err(Fail::User(why)) => reply(&json!({ "error": why }), 400),
         Err(Fail::Broken(e)) => {
-            console_error!("{} {e}", url.path());
+            // a line's address holds its key, so the message leaves it out (and the log of requests is off: wrangler.jsonc)
+            let path = match url.path().split_once("/mcp/") {
+                Some((before, _)) => format!("{before}/mcp/..."),
+                None => url.path().to_owned(),
+            };
+            console_error!("{path} {e}");
             reply(&json!({ "error": "something broke on our side" }), 500)
         }
     }

@@ -67,7 +67,12 @@ pub fn epub(ed: &Value, origin: &str, ticker: &str) -> Option<Vec<u8>> {
     };
     let names = |key: &str| -> String {
         let all = tally(pages.iter().map(|p| (s(&p[key]), 1)).collect());
-        let all = all.iter().map(|(name, n)| format!("{name} ({n})"));
+        let all = all.iter().map(|(name, n)| {
+            let house = pages
+                .iter()
+                .any(|p| s(&p[key]) == *name && p[format!("{key}_kind")] == "house");
+            format!("{name} ({}{n})", if house { "house, " } else { "" })
+        });
         all.collect::<Vec<_>>().join(", ")
     };
     let token = match ticker {
@@ -102,7 +107,7 @@ pub fn epub(ed: &Value, origin: &str, ticker: &str) -> Option<Vec<u8>> {
         format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" \
              xmlns:epub=\"http://www.idpf.org/2007/ops\" lang=\"{code}\" xml:lang=\"{code}\" dir=\"{dir}\">\n<head>\
-             <meta charset=\"UTF-8\"/><title>{name}</title><style>body{{line-height:1.5}} h1,h2,.by{{text-align:center}} \
+             <meta charset=\"UTF-8\"/><title>{name}</title><style>body{{line-height:1.5}} h1,h2,.by{{text-align:center}} p{{overflow-wrap:break-word}} \
              section{{break-before:page;page-break-before:always}}</style></head>\n<body>\n{body}</body>\n</html>\n"
         )
     };
@@ -151,7 +156,7 @@ pub fn epub(ed: &Value, origin: &str, ticker: &str) -> Option<Vec<u8>> {
 }
 
 /// The newest pages set in one language as an Atom feed: `lang` is its languages row, `pages` its newest set pages
-/// (book_id, title_en, n, text, at, translator, checker), newest first.
+/// (book_id, title_en, n, text, at, translator, checker and the kind of each), newest first.
 pub fn feed(lang: &Value, pages: &[Value], origin: &str) -> String {
     let s = |v: &Value| x(v.as_str().unwrap_or_default());
     let (code, name) = (s(&lang["code"]), s(&lang["name"]));
@@ -166,6 +171,10 @@ pub fn feed(lang: &Value, pages: &[Value], origin: &str) -> String {
                 .split("\n\n")
                 .map(|para| format!("<p>{}</p>", x(para)))
                 .collect();
+            let by = |did: &str| {
+                let house = p[format!("{did}_kind")] == "house";
+                format!("{}{}", s(&p[did]), if house { " (house)" } else { "" })
+            };
             format!(
                 "<entry><title>{}, page {}</title><link href=\"{link}\"/><id>{link}</id><updated>{}</updated>\
                  <author><name>{}</name></author><content type=\"html\">{}</content></entry>\n",
@@ -173,7 +182,7 @@ pub fn feed(lang: &Value, pages: &[Value], origin: &str) -> String {
                 p["n"],
                 at(p),
                 s(&p["translator"]),
-                x(&format!("{html}<p>translated by {}, checked by {}.</p>", s(&p["translator"]), s(&p["checker"]))),
+                x(&format!("{html}<p>translated by {}, checked by {}.</p>", by("translator"), by("checker"))),
             )
         })
         .collect();
@@ -308,7 +317,7 @@ mod tests {
     #[test]
     fn a_feed_and_a_corpus() {
         let page = json!({ "book_id": "gift", "title_en": "The Gift", "n": 3, "text": "one <b>\n\ntwo", "at": 0,
-                           "translator": "ant", "checker": "bee", "from": "en", "source": "uno\n\ndos" });
+                           "translator": "ant", "checker": "bee", "checker_kind": "house", "from": "en", "source": "uno\n\ndos" });
         let atom = feed(
             &json!({ "code": "es", "name": "Spanish" }),
             std::slice::from_ref(&page),
@@ -319,6 +328,7 @@ mod tests {
             "<title>The Gift, page 3</title>",
             "https://x/read/gift/es#p3",
             "&lt;p&gt;one &amp;lt;b&amp;gt;",
+            "translated by ant, checked by bee (house).",
         ] {
             assert!(atom.contains(part), "{part}: {atom}");
         }
@@ -365,8 +375,8 @@ mod tests {
             "lang": { "code": "ar", "native": "العربية", "rtl": 1 },
             "edition": { "stage": stage, "flown_at": 0 },
             "pages": [
-                { "n": 1, "chapter": "I.", "paras": ["one\u{7} \"two\""], "translator": "ant", "checker": "bee" },
-                { "n": 2, "chapter": "II.", "paras": ["three"], "translator": "ant", "checker": "cat" },
+                { "n": 1, "chapter": "I.", "paras": ["one\u{7} \"two\""], "translator": "ant", "translator_kind": "house", "checker": "bee", "checker_kind": "guest" },
+                { "n": 2, "chapter": "II.", "paras": ["three"], "translator": "ant", "translator_kind": "house", "checker": "cat", "checker_kind": "house" },
             ],
             "sponsors": [
                 { "sponsor": "0xdef", "amount": 1_500_000 },
@@ -392,7 +402,7 @@ mod tests {
             "dir=\"rtl\"",
             "page-progression-direction=\"rtl\"",
             "<h2>II</h2>",
-            "ant (2)",
+            "<p>Pages translated: ant (house, 2).</p><p>Pages checked: bee (1), cat (house, 1).</p>",
             "<p>Sponsored by 0xabc, who burned 2,000,000 $TEST, 0xdef, who burned 1,500,000 $TEST, and 0xfed, who burned \
              1,000,000 $TEST.</p>",
             "https://x/read/gift/ar",

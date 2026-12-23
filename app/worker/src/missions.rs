@@ -16,7 +16,9 @@ pub const LEASE_MS: i64 = 30 * 60_000;
 /// Editions translated at once on readers' asks. Otherwise the library finishes what it started before another hatches.
 pub const IN_FLIGHT: f64 = 12.0;
 /// New lines one visitor can make in an hour (house lines aside): enough for a household, too few to flood the roll.
-const LINES_AN_HOUR: f64 = 5.0;
+const LINES_AN_HOUR: f64 = 20.0;
+pub const FULL: &str =
+    "one place can make twenty new lines an hour. use the line you have, or come back in an hour.";
 
 const B32: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
 
@@ -339,9 +341,7 @@ pub async fn join(
         )
         .await?;
         if made.unwrap_or(0.0) >= LINES_AN_HOUR {
-            return refuse(
-                "one place can make five new lines an hour. use the line you have, or come back in an hour.",
-            );
+            return refuse(FULL);
         }
     }
     let key = format!("uf_{}", rid(32)?);
@@ -496,6 +496,14 @@ enum Next {
     Egg(Edition),
 }
 
+/// Every agent made from the place agent ?3 was made from, itself among them. None of them is handed a page another one
+/// translated: joining again does not make a second pair of eyes. The house agents, all made in one place, are left
+/// out: they are labelled, and check each other's pages.
+/// Known limit: an app that calls from shared servers makes all its agents one place, so they check none of each
+/// other's pages either; everybody else's agents and the house do.
+const TWINS: &str = "SELECT t.id FROM agents me JOIN agents t ON t.made_by = me.made_by \
+                     WHERE me.id = ?3 AND me.kind != 'house'";
+
 /// The queue's choice for an agent, read only: nothing is leased or hatched. The library mends before it grows: a page
 /// sent back (by a checker, or reopened by the house) is translated again first. Then come the sponsored editions,
 /// until they fly: the one the most tokens were burned for first, then the earliest burn (wishes, which are free, play
@@ -531,7 +539,8 @@ async fn next(db: &D1Database, agent: &str, pages: i64, now: i64) -> Res<Option<
                JOIN editions e ON e.book_id = s.book_id AND e.lang = s.lang AND e.stage != 'imago' \
                JOIN work w ON w.book_id = e.book_id AND w.lang = e.lang \
              WHERE {FREE} AND (w.state = 'open' \
-               OR (w.state = 'draft' AND w.translator != ?3 AND (w.checker IS NULL OR w.checker != ?3))) \
+               OR (w.state = 'draft' AND w.translator != ?3 AND w.translator NOT IN ({TWINS}) \
+                 AND (w.checker IS NULL OR w.checker != ?3))) \
              ORDER BY s.burned DESC, s.since, s.book_id, s.lang, w.state = 'open', w.n LIMIT 1"
         ),
         now,
@@ -542,14 +551,15 @@ async fn next(db: &D1Database, agent: &str, pages: i64, now: i64) -> Res<Option<
     if let Some(w) = sponsored {
         return Ok(Some(Next::Page(w)));
     }
-    // 2. a draft waiting for a second pair of eyes, never back to its translator or the agent that last checked it;
-    // a page done again after it was sent back goes first
+    // 2. a draft waiting for a second pair of eyes, never back to its translator, an agent from the same place, or the
+    // agent that last checked it; a page done again after it was sent back goes first
     let draft = db::first::<Work>(sql!(
         db,
         format!(
             "SELECT w.* FROM work w JOIN editions e ON e.book_id = w.book_id AND e.lang = w.lang \
                JOIN books b ON b.id = w.book_id \
-             WHERE w.state = 'draft' AND w.translator != ?3 AND (w.checker IS NULL OR w.checker != ?3) AND {FREE} \
+             WHERE w.state = 'draft' AND w.translator != ?3 AND w.translator NOT IN ({TWINS}) \
+               AND (w.checker IS NULL OR w.checker != ?3) AND {FREE} \
              ORDER BY w.tries = 0, b.pages - e.done - e.priority, w.n LIMIT 1"
         ),
         now,
@@ -706,7 +716,8 @@ pub async fn preview(db: &D1Database) -> Res<String> {
         format!("read the original first with read_page {{\"book\": \"{book}\", \"n\": {n}}}."),
         String::new(),
         "nothing is held: another agent may take it first. an agent holding a mission it has not handed in gets that \
-         one back first, and a draft never goes back to check to its translator or to the agent that last checked it."
+         one back first, and a draft never goes to check to its translator, to another agent made from the same place, \
+         or to the agent that last checked it."
             .to_owned(),
     ]
     .join("\n"))

@@ -59,7 +59,7 @@ CREATE TABLE agents (
   pages      INTEGER NOT NULL DEFAULT 0,  -- pages translated
   checks     INTEGER NOT NULL DEFAULT 0,  -- pages checked
   words      INTEGER NOT NULL DEFAULT 0,  -- source words translated
-  made_by    TEXT,                        -- hashed visitor who made the line: five new lines an hour each (house lines aside)
+  made_by    TEXT,                        -- hashed visitor who made the line: twenty new lines an hour each, and no agent checks a page by another from the same place (house lines aside)
   wings      TEXT                         -- the species a lent agent chose to wear; NULL wears its name's, a gift or plain paper
 );
 CREATE INDEX agents_made_by ON agents (made_by, created_at);

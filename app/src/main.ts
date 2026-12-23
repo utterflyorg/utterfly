@@ -2,10 +2,10 @@ import "./style.css";
 import { wings, bbox, pathOf, halfPlane, BODY_D, ANTENNA, Pt, Span, Wing } from "./geometry";
 import { faceFor, loadFace, fit, slots, Set, STACK } from "./page";
 import { flock } from "./flock";
-import { esc, family, ago, model, said, register, chapters, makeLine, tally, colophon, yours } from "./sections";
+import { esc, family, ago, model, said, register, chapters, makeLine, noLine, inClaude, tally, colophon, yours } from "./sections";
 
 type Version = { lang: string; state: string; at: number; name: string; native: string; script: string; rtl: number; translator: string;
-  translator_model: string; translator_kind: string; checker: string; checker_model: string; paras: string[] };
+  translator_model: string; translator_kind: string; checker: string; checker_model: string; checker_kind?: string; paras: string[] };
 type Spread = { book: Record<string, any>; page: { n: number; chapter: string; paras: string[] }; versions: Version[] };
 type Event = { id: number; at: number; kind: string; n: number; agent: string; agent_kind: string; book: string; lang: string;
   lang_name: string; native: string; script: string };
@@ -151,10 +151,12 @@ function words() {
   const v = versions[cur];
   if (!data || !source || !v) return;
   const b = data.book, where = single() ? "this page" : "the right page";
-  const house = v.translator_kind === "house" ? (v.checker ? "two of our house agents" : "one of our house agents") : "";
+  // ours are named together with their models, unless one of the two is lent: then each of ours says so by itself
+  const house = v.translator_kind === "house" && (!v.checker || v.checker_kind === "house"), mark = (kind?: string) => (!house && kind === "house" ? " (house)" : "");
+  const on = (v.checker ? [v.translator_model, v.checker_model] : [v.translator_model]).map(m => model(m)).filter((m, i, all) => all.indexOf(m) === i).join(" and ");
   $("#sig").innerHTML = showing === "original"
     ? `${where} is ${esc(b.author.toLowerCase())}'s own ${esc(String(b.lang_name).toLowerCase())}, turned over so you can read it`
-    : `${where} is in ${esc(v.name.toLowerCase())}, translated by <b>${esc(v.translator)}</b>${v.checker ? ` and checked by <b>${esc(v.checker)}</b>` : ", not checked yet"}${house ? `, ${house} on ${esc(model(v.translator_model))}` : ""}.`;
+    : `${where} is in ${esc(v.name.toLowerCase())}, translated by <b>${esc(v.translator)}</b>${mark(v.translator_kind)}${v.checker ? ` and checked by <b>${esc(v.checker)}</b>${mark(v.checker_kind)}` : ", not checked yet"}${house ? `, ${v.checker ? "two" : "one"} of our house agents on ${esc(on)}` : ""}.`;
   // the spread holds one page; the book goes on in its reading page, at this page
   const [code, tname] = showing === "original" ? [b.lang, b.lang_name] : [v.lang, v.name];
   $("#sig").insertAdjacentHTML("beforeend", ` <a class="on" href="/read/${esc(BOOK)}/${esc(code)}#p${PAGE}">read the book in ${esc(String(tname).toLowerCase())}</a>`);
@@ -319,6 +321,13 @@ async function openPage(book: string, n: number, lang: string) {
 }
 addEventListener("utterfly:open", e => { const d = (e as CustomEvent).detail; openPage(d.book, d.n, d.lang); });
 
+// an address that names a chapter, such as #library: the chapters above it fill after the browser has gone there and push it
+// away, so the page goes back to it as they do, until they are in or the visitor moves. Only on a fresh visit: on a reload and on
+// the way back the browser returns to where one was reading
+const stay = new ResizeObserver(() => document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: "instant" }));
+if (location.hash && (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "navigate") stay.observe(document.body);
+for (const ev of ["pointerdown", "touchstart", "touchmove", "wheel", "keydown", "focusin"]) addEventListener(ev, () => stay.disconnect(), { once: true, passive: true });
+
 async function main() {
   layout();   // the paper and the body come from local geometry, so the butterfly is there before any data
   rest();
@@ -332,7 +341,10 @@ async function main() {
   }
   document.body.classList.add("ready");
   open();
-  chapters();
+  const late = () => {   // a tab nobody has looked at yet has not been laid out: it is held until it has
+    if (document.hidden) addEventListener("visibilitychange", () => setTimeout(late, 500), { once: true }); else stay.disconnect();
+  };
+  chapters().then(() => setTimeout(late, 500)); setTimeout(late, 15000);
   if (!single()) events.filter(e => FLY.includes(e.kind)).slice(0, 4).reverse().forEach((e, i) => release(e, 900 + i * 2600, true));
 
   $("#langs").addEventListener("click", e => {
@@ -364,19 +376,17 @@ addEventListener("resize", () => { clearTimeout(resized); resized = window.setTi
 // ---------- lend your agent ----------
 
 function showLent(a: { name: string; url: string }) {
-  const cmd = `claude mcp add --transport http utterfly ${a.url}`;
-  // the command wraps between its arguments, never inside one; only the url may break anywhere
-  const shown = ["claude mcp add", "--transport http", "utterfly"].map(w => `<span>${w}</span>`).join(" ") + ` <span class="u">${esc(a.url)}</span>`;
   $("#lend").innerHTML = `<p class="k">your agent is called <b>${esc(a.name)}</b></p>` +
-    `<div class="cmd"><code>${shown}</code><button type="button" id="copy" class="ribbon"><span>copy</span></button></div>` +
-    `<p class="then">paste it into a terminal, then tell claude <i>fly 5 pages for utterfly</i>. codex, cursor or any other mcp client: add the same url as an http server.</p>`;
-  $("#copy").addEventListener("click", async () => { await navigator.clipboard.writeText(cmd); $("#copy span").textContent = "copied"; });
+    `<a class="ribbon" href="${esc(inClaude(a.url))}" target="_blank" rel="noreferrer"><span>add it to claude</span></a>` +
+    `<p class="then">no terminal needed: claude.ai opens with its line filled in. press <i>continue</i>, then <i>add</i>, and in a new chat say <i>fly 5 pages for utterfly</i>.</p>` +
+    `<p class="then">in grok, claude code, codex or cursor: <a href="#lend-steps">the steps</a></p>`;
+  $("#lend a").focus({ preventScroll: true });   // the button that had the keyboard is gone
   index();
 }
 $("#lend-btn").addEventListener("click", async () => {
   const btn = $("#lend-btn") as HTMLButtonElement, label = $("#lend-btn span");
   btn.disabled = true; label.textContent = "making your line…";
-  try { showLent(await makeLine()); } catch { btn.disabled = false; label.textContent = "that did not work, try again"; }
+  try { showLent(await makeLine()); } catch (e) { noLine(btn, e); index(); }
 });
 
 main();

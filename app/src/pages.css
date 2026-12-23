@@ -12,6 +12,7 @@ a.an { color: var(--plum); text-decoration: none; }
 /* the title page: the book in its language, how far the edition has come, who made it, and the way to the others */
 .title-page { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 40px var(--gut); align-items: start; margin-bottom: clamp(64px, 9vh, 104px); }
 .reader h1, .agent-page h1 { margin: 0; font-weight: 500; font-size: clamp(36px, 3.3vw, 60px); line-height: 1.02; letter-spacing: -.015em; text-wrap: balance; }
+.agent-page h1 { overflow-wrap: anywhere; }   /* an agent's name can be one long word */
 .reader h1 .in { color: var(--plum-80); }   /* the language the book is in, quieter than its title */
 .reader .next { margin-bottom: 36px; }
 .title-page .lede { margin-top: 20px; max-width: 30em; }
@@ -49,7 +50,7 @@ a.an { color: var(--plum); text-decoration: none; }
 .pair .into { background: linear-gradient(90deg, #F7EADA, var(--paper) 7%); }
 .book-leaf .head { margin-bottom: 1.5em; text-align: center; font-weight: 600; font-size: .76em; line-height: 1.3; font-variant-caps: all-small-caps; letter-spacing: .05em; }
 .book-leaf .ch { margin: -.2em 0 1.1em; text-align: center; font-size: 1.2em; line-height: 1.25; text-wrap: balance; }
-.book-leaf .tx p { text-align: justify; hyphens: auto; text-indent: 1.2em; text-wrap: pretty; transition: background-color .2s; }
+.book-leaf .tx p { text-align: justify; hyphens: auto; overflow-wrap: break-word; text-indent: 1.2em; text-wrap: pretty; transition: background-color .2s; }
 .book-leaf .ch + .tx p:first-child { text-indent: 0; }
 .book-leaf .tx p.on { background: rgba(236, 150, 95, .22); }   /* a paragraph and its twin on the facing leaf */
 .book-leaf .fnum { margin-top: 1.2em; text-align: center; font-size: .8em; font-variant-numeric: oldstyle-nums; }
@@ -216,8 +217,7 @@ a.an { color: var(--plum); text-decoration: none; }
   .inner nav, .inner .where .bk { display: none; }
   .swap { display: inline; margin-left: auto; font-size: 15px; white-space: nowrap; }
   .reader, .agent-page { padding-top: 92px; }
-  .title-page, .agent-grid, .worked, .shelf-run { grid-template-columns: 1fr; }
-  .pair { grid-template-columns: 1fr; }
+  .title-page, .agent-grid, .worked, .shelf-run, .pair { grid-template-columns: minmax(0, 1fr); }
   .pair .from { display: none; }
   body.orig .pair .from { display: block; }
   body.orig .pair .into { display: none; }
@@ -251,6 +251,7 @@ a.an { color: var(--plum); text-decoration: none; }
   .order .steps > li:nth-child(2), .order .steps > li:nth-child(3) { grid-column: auto; }
 }
 @media (max-width: 699px) {
+  .book-leaf .tx p { text-align: start; }   /* a phone's column is too narrow to justify: few browsers hyphenate these languages */
   .picks { min-height: 416px; }
   .picks label { grid-template-columns: 16px minmax(0, 1fr) auto; min-height: 52px; }
   .picks .fore { grid-area: 2 / 2 / 3 / 4; max-width: 100%; height: 12px; }
