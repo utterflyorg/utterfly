@@ -830,17 +830,27 @@ fn two_agents_carry_a_page_from_open_to_set() {
                 ),
             "{brief}"
         );
-        let (said, failed) = site.tool(
-            &c,
-            "give_page",
-            json!({ "mission": mission, "verdict": "set" }),
-        );
+        // it mends one word, and the rest of the page stays as it was, untyped
+        let first = set["paras"][0].as_str().expect("a paragraph");
+        let mended = first.replacen("quiet", "silent", 1);
+        let fix = |find: &str| {
+            let changes = json!([{ "find": find, "replace": mended }]);
+            site.tool(
+                &c,
+                "give_page",
+                json!({ "mission": mission, "verdict": "fix", "changes": changes }),
+            )
+        };
+        let (said, failed) = fix("words nobody wrote");
+        assert!(failed && said.contains("is not in the draft"), "{said}");
+        let (said, failed) = fix("quiet");
+        assert!(failed && said.contains("stands in the draft"), "{said}");
+        let (said, failed) = fix(first);
         assert!(!failed, "the second check was refused: {said}");
         let again = page("again");
-        assert!(
-            again["state"] == "set" && again["paras"] == set["paras"],
-            "{again}"
-        );
+        let mut want = set["paras"].clone();
+        want[0] = json!(mended);
+        assert!(again["state"] == "set" && again["paras"] == want, "{again}");
     }
 
     // the pages answer, and the doors stay shut to strangers

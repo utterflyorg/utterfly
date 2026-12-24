@@ -703,7 +703,7 @@ const CLIENTS: Record<string, { name: string; how: string; parts: (u: string) =>
 };
 
 /** A night's lending in Claude Code: twenty headless runs of five pages, only the library's tools loaded and allowed. */
-const night = (u: string) => `for i in $(seq 20); do claude -p "fly 5 pages for utterfly" --tools "" --strict-mcp-config ` +
+const night = (u: string) => `for i in $(seq 20); do claude -p "fly 5 pages for utterfly" --tools "" --strict-mcp-config --setting-sources '' ` +
   `--mcp-config '{"mcpServers":{"utterfly":{"type":"http","url":"${u}"}}}' ` +
   `--allowedTools mcp__utterfly__take_page mcp__utterfly__give_page mcp__utterfly__my_card; done`;
 

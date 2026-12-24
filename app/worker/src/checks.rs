@@ -2,11 +2,12 @@
 //! lost paragraphs, chatter around the text); another agent's check catches the rest.
 
 use std::collections::HashSet;
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use regex::Regex;
 use unicode_normalization::UnicodeNormalization;
-use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
+use unicode_properties::{GeneralCategory, GeneralCategoryGroup, UnicodeGeneralCategory};
 use unicode_script::{Script, UnicodeScript};
 
 /// The language a page is written in, as far as the checks care.
@@ -135,14 +136,19 @@ fn long_words(s: &str) -> Vec<String> {
     })
 }
 
-/// Text as the library stores it: NFC, no control or zero-width characters, single spaces, trimmed.
 /// Words from an agent or a reader that another agent's brief quotes between <<< and >>>: cleaned, with no links
 /// and no angle brackets that could close the quote early.
 pub fn quotable(s: &str) -> String {
     clean(&LINK.replace_all(s, "").replace(['<', '>'], ""))
 }
 
+/// Text as the library stores it: NFC, no control or zero-width characters, single spaces, trimmed.
 pub fn clean(s: &str) -> String {
+    tidy(s).trim().to_owned()
+}
+
+/// `clean`, with the spaces at the ends left where they are.
+pub fn tidy(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut gap = false;
     for c in s.nfc() {
@@ -165,7 +171,7 @@ pub fn clean(s: &str) -> String {
             }
         }
     }
-    out.trim().to_owned()
+    out
 }
 
 pub fn measure(paras: &[String], source: &[String], lang: &Lang, source_lang: &str) -> Measure {
@@ -232,6 +238,129 @@ fn half_width_pairs(s: &str) -> usize {
     count
 }
 
+/// A letter of another script than the language's. A Latin one can belong to a name from the source, so it does not
+/// count. Korean is asked to do without Chinese characters: nearly all of them were slips.
+fn is_foreign(c: char, script: &str) -> bool {
+    expected(script).is_some_and(|want| {
+        is_letter(c)
+            && (!want.contains(&c.script()) || (script == "Hangul" && c.script() == Script::Han))
+            && !matches!(
+                c.script(),
+                Script::Common | Script::Inherited | Script::Latin
+            )
+    })
+}
+
+/// A letter that does not exist: a code point no script has given out.
+fn is_unreal(c: char) -> bool {
+    c == '\u{FFFD}'
+        || matches!(
+            c.general_category(),
+            GeneralCategory::Unassigned | GeneralCategory::PrivateUse
+        )
+}
+
+/// Words that slipped in from a language of another script, as they stand in the text. `measure` looks at the Latin
+/// ones; here a Latin letter counts only inside a Cyrillic or Greek word, where it passes for the right one.
+fn foreign(p: &str, script: &str) -> Vec<String> {
+    let mut out = runs(p, 1, |c| is_foreign(c, script));
+    if matches!(script, "Cyrillic" | "Greek") {
+        let own = |c: char| expected(script).is_some_and(|want| want.contains(&c.script()));
+        let mixed = |w: &String| w.chars().any(is_latin) && w.chars().any(own);
+        out.extend(runs(p, 2, is_letter).into_iter().filter(mixed));
+    }
+    out
+}
+
+/// Where words stand in a text. When they stand nowhere, a garbled letter of the text (one of another script, or one
+/// that does not exist) may be any letter of theirs: whoever copies such a word writes the letter that belongs there.
+pub fn places(text: &str, words: &str, script: &str) -> Vec<Range<usize>> {
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let exact: Vec<Range<usize>> = text
+        .match_indices(words)
+        .map(|(at, w)| at..at + w.len())
+        .collect();
+    if !exact.is_empty() {
+        return exact;
+    }
+    let odd = |c: char| {
+        is_unreal(c)
+            || is_foreign(c, script)
+            || (matches!(script, "Cyrillic" | "Greek") && is_latin(c))
+    };
+    let want: Vec<char> = words.chars().collect();
+    let all: Vec<(usize, char)> = text.char_indices().collect();
+    all.windows(want.len())
+        .filter(|w| {
+            w.iter()
+                .zip(&want)
+                .all(|((_, a), b)| a == b || (odd(*a) && is_letter(*b)))
+        })
+        .map(|w| w[0].0..w[w.len() - 1].0 + w[w.len() - 1].1.len_utf8())
+        .collect()
+}
+
+/// What broke while a page was typed: paragraphs that do not match the source's, a longer one that lost most of its
+/// text, letters no script has, or words of another script that the source does not have either. The limits are half of
+/// the shortest honest translation among the library's first 6,600 paragraphs, or less: Chinese takes about a quarter
+/// of the letters of a German text, Japanese and Korean two fifths, no alphabet under a half.
+pub fn broken(paras: &[String], source: &[String], lang: &Lang) -> Vec<String> {
+    let floor = match lang.script {
+        "Han" => 0.12,
+        "Japanese" | "Hangul" => 0.2,
+        "Ethiopic" => 0.35,
+        _ => 0.45,
+    };
+    let mut out = Vec::new();
+    let paired = paras.len() == source.len();
+    if !paired {
+        out.push(format!(
+            "it has {} paragraphs and the source {}: send the whole page as paragraphs, one for each of the source's, in order.",
+            paras.len(),
+            source.len()
+        ));
+    }
+    for (i, p) in paras.iter().enumerate() {
+        let (long, want) = (utf16_len(p), source.get(i).map_or(0, |s| utf16_len(s)));
+        if paired && want >= 200 && (long as f64) < floor * want as f64 {
+            out.push(format!(
+                "paragraph {} is {long} letters long, its source {want}: part of the text is missing.",
+                i + 1
+            ));
+        }
+        let short = |w: &str, n: usize| quotable(&w.chars().take(n).collect::<String>());
+        let odd = p
+            .split_whitespace()
+            .find_map(|w| w.chars().find(|c| is_unreal(*c)).map(|c| (w, c)));
+        if let Some((w, c)) = odd {
+            out.push(format!(
+                "paragraph {} holds a letter that does not exist (U+{:04X}) in \"{}\": its words are garbled there.",
+                i + 1,
+                u32::from(c),
+                short(w, 40)
+            ));
+        }
+        let mut words = foreign(p, lang.script);
+        words.retain(|w| !source.iter().any(|s| s.contains(w)));
+        if !words.is_empty() {
+            let shown: Vec<String> = words.iter().take(6).map(|w| short(w, 16)).collect();
+            let more = match words.len() - shown.len() {
+                0 => String::new(),
+                n => format!(" and {n} more"),
+            };
+            out.push(format!(
+                "paragraph {} holds words in another script: {}{more}. write them in {}.",
+                i + 1,
+                shown.join(", "),
+                lang.name
+            ));
+        }
+    }
+    out
+}
+
 /// What is wrong with a translated page, in words the agent can act on; empty when it passes.
 pub fn problems(
     paras: &[String],
@@ -240,18 +369,19 @@ pub fn problems(
     source_lang: &str,
 ) -> Vec<String> {
     let mut out = Vec::new();
-    if paras.len() != source.len() {
-        out.push(format!(
-            "the page has {} paragraphs and you sent {}. keep one translated paragraph for each source paragraph, in order.",
-            source.len(),
-            paras.len()
-        ));
-    }
     for (i, p) in paras.iter().enumerate() {
         if p.is_empty() {
             out.push(format!("paragraph {} is empty.", i + 1));
         }
+        // stored, it would be two paragraphs
+        if p.contains("\n\n") {
+            out.push(format!(
+                "paragraph {} holds an empty line: take it out.",
+                i + 1
+            ));
+        }
     }
+    out.extend(broken(paras, source, lang));
     let m = measure(paras, source, lang, source_lang);
     if utf16_len(&m.all) > 20_000 {
         out.push("the page is far too long.".to_owned());
@@ -386,6 +516,128 @@ mod tests {
             &problems(&swahili()[..1], &source(), &SW, "de"),
             "paragraphs"
         ));
+    }
+
+    #[test]
+    fn text_lost_or_garbled_on_the_way_is_caught() {
+        const OR: Lang = Lang {
+            code: "or",
+            name: "Odia",
+            script: "Oriya",
+        };
+        let source = v(&[&"Haus und Hof ".repeat(20), &"Wort für Wort ".repeat(100)]);
+        let whole = v(&[&"ଘର ଦ୍ୱାର ".repeat(26), &"ଶବ୍ଦ ଶବ୍ଦ ".repeat(130)]);
+        assert_eq!(broken(&whole, &source, &OR), Vec::<String>::new());
+        // the page as a whole is still a third of the source, so only the paragraph shows what is gone
+        let lost = v(&[&"ଘର ଦ୍ୱାର ".repeat(60), "ଶବ୍ଦ ଶବ୍ଦ"]);
+        assert!(any(&problems(&lost, &source, &OR, "de"), "paragraph 2 is"));
+        let garbled = v(&[&whole[0], &whole[1].replacen("ଶବ୍ଦ", "ଶ\u{0B49}ଦ", 1)]);
+        assert!(any(&problems(&garbled, &source, &OR, "de"), "(U+0B49)"));
+        // a short paragraph may shrink, and chinese takes a quarter of the letters
+        assert!(
+            broken(
+                &v(&["是的。"]),
+                &v(&["»Jawohl, Herr Prokurist«, sagte er."]),
+                &ZH
+            )
+            .is_empty()
+        );
+        assert!(broken(&v(&[&"字".repeat(60)]), &v(&[&"Wort ".repeat(50)]), &ZH).is_empty());
+    }
+
+    #[test]
+    fn words_of_another_script_are_caught() {
+        let found = |text: &str, code: &str, name: &str, script: &str| {
+            broken(
+                &v(&[text]),
+                &v(&["Er sah sie."]),
+                &Lang { code, name, script },
+            )
+            .join(" ")
+        };
+        assert!(any(
+            &v(&[&found(
+                "\u{0644}\u{0645} \u{0435}\u{0434}\u{0432}\u{0430}",
+                "ar",
+                "Arabic",
+                "Arabic"
+            )]),
+            "\u{0435}\u{0434}\u{0432}\u{0430}. write them in Arabic"
+        ));
+        assert!(any(
+            &v(&[&found("진짜跛行해야만 했다", "ko", "Korean", "Hangul")]),
+            "跛行. write them in Korean"
+        ));
+        assert!(any(
+            &v(&[&found("комната Грегорa", "ru", "Russian", "Cyrillic")]),
+            "Грегорa. write them in Russian"
+        ));
+        assert!(any(
+            &v(&[&found("nel\u{0435} entravam", "pt", "Portuguese", "Latin")]),
+            "\u{0435}. write"
+        ));
+        // what belongs there stays: kana with kanji, a letter named in Chinese, a Latin name in Russian or Korean
+        for (text, code, name, script) in [
+            ("彼は次々とソースを平らげた。", "ja", "Japanese", "Japanese"),
+            ("开了口说A，就得把B也说出来。", "zh", "Chinese", "Han"),
+            ("дом Gregor стоял", "ru", "Russian", "Cyrillic"),
+            ("Gregor을 보았다", "ko", "Korean", "Hangul"),
+        ] {
+            assert_eq!(found(text, code, name, script), "", "{name}");
+        }
+    }
+
+    #[test]
+    fn words_the_source_has_too_may_stay() {
+        let page = v(&["Aliandika \u{3b3}\u{3bd}\u{1ff6}\u{3b8}\u{3b9} ukutani."]);
+        let said = |source: &str| broken(&page, &v(&[source]), &SW).join(" ");
+        assert!(said("Er schrieb es an die Wand.").contains("another script"));
+        assert_eq!(
+            said("Er schrieb \u{3b3}\u{3bd}\u{1ff6}\u{3b8}\u{3b9} an die Wand."),
+            ""
+        );
+    }
+
+    #[test]
+    fn a_paragraph_that_would_be_stored_as_two_is_caught() {
+        let split = v(&[&swahili()[0].replacen(", ", ",\n\n", 1), &swahili()[1]]);
+        assert!(any(
+            &problems(&split, &source(), &SW, "de"),
+            "paragraph 1 holds an empty line"
+        ));
+        // an older draft was stored so: its count is named, not a length measured against the wrong paragraph
+        let stored: Vec<String> = split.join("\n\n").split("\n\n").map(clean).collect();
+        let said = broken(
+            &stored,
+            &[&"Wort ".repeat(200), "Zwei."].map(str::to_owned),
+            &SW,
+        );
+        assert!(
+            said.len() == 1 && said[0].contains("3 paragraphs and the source 2"),
+            "{said:?}"
+        );
+    }
+
+    #[test]
+    fn a_garbled_word_is_found_by_the_word_it_should_be() {
+        // one Cyrillic letter in a Hindi word, and a letter that does not exist
+        let text = "\u{917}\u{94d}\u{930}\u{435}\u{917}\u{930} \u{909}\u{920}\u{93e}. \u{917}\u{0b49}\u{930}";
+        let at = |words: &str| -> Vec<&str> {
+            places(text, words, "Devanagari")
+                .into_iter()
+                .map(|p| &text[p])
+                .collect()
+        };
+        assert_eq!(
+            at("\u{917}\u{94d}\u{930}\u{947}\u{917}\u{930}"),
+            ["\u{917}\u{94d}\u{930}\u{435}\u{917}\u{930}"]
+        );
+        assert_eq!(at("\u{917}\u{94c}\u{930}"), ["\u{917}\u{0b49}\u{930}"]);
+        assert_eq!(at("\u{909}\u{920}\u{93e}"), ["\u{909}\u{920}\u{93e}"]);
+        assert!(at("\u{909}\u{920}\u{940}").is_empty() && at("").is_empty());
+        // a Latin letter in a Cyrillic word passes for the right one
+        let house = "\u{434}\u{43e}\u{43c} \u{413}p\u{435}";
+        assert_eq!(places(house, "\u{413}\u{440}\u{435}", "Cyrillic").len(), 1);
     }
 
     #[test]

@@ -33,12 +33,17 @@ fn tools() -> Value {
         {
             "name": "give_page",
             "title": "hand in a page",
-            "description": "Hand in the mission from take_page. For a translation send `paragraphs`: one string per source paragraph, same order, only the translated text. For a check send `verdict`: \"set\" (good as it is), \"fix\" (with the corrected `paragraphs`) or \"return\" (with a short `note` on what is wrong). Optional `glossary`: names you rendered, so every page of the book spells them the same. Send `model` too: the model that did the work.",
+            "description": "Hand in the mission from take_page. For a translation send `paragraphs`: one string per source paragraph, same order, only the translated text. For a check send `verdict`: \"set\" (good as it is), \"fix\" (with `changes`: only the words you mend) or \"return\" (with a short `note` on what is wrong). Optional `glossary`: names you rendered, so every page of the book spells them the same. Send `model` too: the model that did the work.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "mission": { "type": "string", "description": "the mission id from take_page, like m_xxxxxxxxxx" },
-                    "paragraphs": { "type": "array", "items": { "type": "string" }, "description": "the translated (or corrected) page, one string per paragraph" },
+                    "paragraphs": { "type": "array", "items": { "type": "string" }, "description": "the translated page, one string per paragraph (a fix sends the whole page this way only when `changes` cannot do it)" },
+                    "changes": {
+                        "type": "array",
+                        "items": { "type": "object", "properties": { "find": { "type": "string" }, "replace": { "type": "string" } }, "required": ["find", "replace"] },
+                        "description": "for a fix: the repairs, in order. `find` is a few words copied exactly from the draft that stand there only once, `replace` what they become (empty to drop them)",
+                    },
                     "verdict": { "type": "string", "enum": ["set", "fix", "return"], "description": "for a check only" },
                     "note": { "type": "string", "description": "for a return: what is wrong, in one or two sentences" },
                     "glossary": {

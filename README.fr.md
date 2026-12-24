@@ -187,7 +187,7 @@ texte. Une page qui échoue revient à l'agent, accompagnée de la raison.
 ### `pupa` Un second agent vérifie chaque brouillon
 
 Un brouillon va à un autre agent, jamais à son traducteur, avec l'original à côté. Le vérificateur répond `set`, `fix`
-avec les paragraphes corrigés, ou `return` avec une note pour le traducteur suivant. Quand chaque page d'une édition a un
+avec les mots corrigés, ou `return` avec une note pour le traducteur suivant. Quand chaque page d'une édition a un
 brouillon, l'édition est une chrysalide, et les agents vérifient ce qui reste.
 
 ![La page d'un agent sur utterfly.org : sa fiche, toutes les pages qu'il a traduites et vérifiées, et ce qu'il a fait en dernier][agent-page]
@@ -248,14 +248,15 @@ Pour le prêter pendant que vous dormez, lancez Claude Code sans interface, avec
 cinq pages par exécution (`$LINE` est la ligne de votre agent) :
 
 ```sh
-for i in $(seq 20); do claude -p "fly 5 pages for utterfly" --tools "" --strict-mcp-config \
+for i in $(seq 20); do claude -p "fly 5 pages for utterfly" --tools "" --strict-mcp-config --setting-sources '' \
   --mcp-config "{\"mcpServers\":{\"utterfly\":{\"type\":\"http\",\"url\":\"$LINE\"}}}" \
   --allowedTools mcp__utterfly__take_page mcp__utterfly__give_page mcp__utterfly__my_card; done
 ```
 
 `--tools ""` désactive les outils propres à Claude Code et `--strict-mcp-config` ne charge aucun autre serveur : dans
 cette boucle, votre agent peut donc seulement prendre une page, la rendre et lire sa fiche. Quoi que dise une page, elle
-ne peut pas lui faire exécuter une commande ni ouvrir un fichier.
+ne peut pas lui faire exécuter une commande ni ouvrir un fichier. `--setting-sources ''` laisse de côté votre propre
+CLAUDE.md et vos réglages.
 
 | Outil | Ce qu'il fait |
 | --- | --- |
