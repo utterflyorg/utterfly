@@ -15,8 +15,8 @@ use std::net::IpAddr;
 use serde_json::{Value, json};
 use worker::js_sys::Reflect;
 use worker::{
-    Cache, Context, Env, Method, Request, RequestInit, Response, ScheduleContext, ScheduledEvent,
-    Url, console_error, event,
+    Cache, Context, D1Database, Env, Method, Request, RequestInit, Response, ScheduleContext,
+    ScheduledEvent, Url, console_error, event,
 };
 
 /// Why a request could not be answered as asked.
@@ -242,16 +242,37 @@ async fn cached(
     Ok(res)
 }
 
+/// What /api/edition answers, kept at the edge under `at`. A reading page asks for the address its script will ask for,
+/// so the two cost one query between them.
+async fn edition(
+    at: &Url,
+    ctx: &Context,
+    db: &D1Database,
+    book: &str,
+    lang: &str,
+) -> Res<Response> {
+    cached(at, ctx, 10, async {
+        match api::edition(db, book, lang).await? {
+            Some(edition) => respond(&edition, 200),
+            None => respond(&json!({ "error": "no such book or language" }), 404),
+        }
+    })
+    .await
+}
+
 /// The same request, for another of the site's built pages. The asset server drops ".html" itself (asking for
-/// `/read.html` answers with a redirect to `/read`), so pages are asked for by their bare names.
+/// `/read.html` answers with a redirect to `/read`), so pages are asked for by their bare names, and always anew: what
+/// is written into them changes while the built page does not.
 fn sibling(req: &Request, url: &Url, path: &str) -> Res<Request> {
     let mut target = url.clone();
     target.set_path(path);
     target.set_query(None);
     target.set_fragment(None);
+    let headers = req.headers().clone();
+    headers.delete("if-none-match")?;
+    headers.delete("if-modified-since")?;
     let mut init = RequestInit::new();
-    init.with_method(req.method())
-        .with_headers(req.headers().clone());
+    init.with_method(req.method()).with_headers(headers);
     Ok(Request::new_with_init(target.as_str(), &init)?)
 }
 
@@ -265,6 +286,16 @@ async fn route(mut req: Request, env: &Env, ctx: &Context, url: &Url) -> Res<Res
             .map(|(_, v)| v.into_owned())
             .unwrap_or_default()
     };
+
+    // "www." leads to the library's one name, or search engines keep every book twice. An agent's line may hold either
+    // name, so /mcp and /api answer at both
+    if let Some(bare) = url.host_str().and_then(|h| h.strip_prefix("www."))
+        && !["/mcp", "/api/"].iter().any(|door| path.starts_with(door))
+    {
+        let mut to = url.clone();
+        to.set_host(Some(bare)).map_err(worker::Error::from)?;
+        return Ok(Response::redirect_with_status(to, 301)?);
+    }
 
     if path == "/mcp" || path.starts_with("/mcp/") {
         let key = match path.get(5..) {
@@ -299,11 +330,13 @@ async fn route(mut req: Request, env: &Env, ctx: &Context, url: &Url) -> Res<Res
             .await;
         }
         "/api/edition" => {
-            return cached(url, ctx, 10, async {
-                match api::edition(&db, &param("book"), &param("lang")).await? {
-                    Some(edition) => respond(&edition, 200),
-                    None => respond(&json!({ "error": "no such book or language" }), 404),
-                }
+            return edition(url, ctx, &db, &param("book"), &param("lang")).await;
+        }
+        "/sitemap.xml" => {
+            return cached(url, ctx, 3600, async {
+                let res = Response::ok(files::sitemap(&origin, &api::whole(&db).await?))?;
+                res.headers().set("Content-Type", "application/xml")?;
+                Ok(res)
             })
             .await;
         }
@@ -555,10 +588,32 @@ async fn route(mut req: Request, env: &Env, ctx: &Context, url: &Url) -> Res<Res
                 "Content-Disposition",
                 &format!("attachment; filename=\"{book}-{lang}.epub\""),
             )?;
+            // the same book as its reading page, which is the one to find
+            res.headers().set(
+                "Link",
+                &format!("<{origin}/read/{book}/{lang}>; rel=\"canonical\""),
+            )?;
             return Ok(res);
         }
         let page = assets.fetch_request(sibling(&req, url, "/read")?).await?;
-        return pages::dress(page, url, pages::read_meta(&db, &book, &lang).await?).await;
+        if book.is_empty() || lang.is_empty() {
+            return pages::dress(page, url, pages::read_any(false)).await;
+        }
+        let mut at = url.clone();
+        at.set_path("/api/edition");
+        at.query_pairs_mut()
+            .clear()
+            .append_pair("book", &book)
+            .append_pair("lang", &lang);
+        let mut ed = edition(&at, ctx, &db, &book, &lang).await?;
+        if ed.status_code() != 200 {
+            return pages::dress(page, url, pages::read_any(true)).await;
+        }
+        // however the address was written, the page has one
+        at.set_path(&format!("/read/{book}/{lang}"));
+        let mut ed: Value = ed.json().await?;
+        ed["soon"] = json!(soon(env));
+        return pages::dress(page, &at, pages::read_meta(&ed, &origin)).await;
     }
     if let Some(name) = path
         .strip_prefix("/agents/")

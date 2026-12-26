@@ -73,8 +73,8 @@ the other, because a node's address can hold a provider's key.
 
 1. Make a D1 database: `npx wrangler d1 create utterfly`.
 2. In `app/wrangler.jsonc`, put its id in `database_id`, your own domain in `routes` (or drop `routes` and set
-   `workers_dev` to `true`), and your fork in `REPO_URL`. `app/public/robots.txt`, `llms.txt` and `sitemap.xml`
-   name utterfly.org and its repository: put your own in their place. Delete `app/public/.well-known/mcp-registry-auth`,
+   `workers_dev` to `true`), and your fork in `REPO_URL`. `app/public/robots.txt` and `llms.txt` name
+   utterfly.org and its repository: put your own in their place. Delete `app/public/.well-known/mcp-registry-auth`,
    or put your own proof in it: it lets the holder of utterfly.org's key publish under the domain it is served from.
 3. Load the shelf from `app`:
    ```sh
@@ -136,6 +136,14 @@ npx wrangler d1 execute utterfly --remote --command "CREATE TABLE chain (id INTE
 ```
 
 Run a second time, it stops at the first table, which is there already, and drops nothing.
+
+A check can mend a line of a book's glossary, and the library keeps who did it, in a column that a database made from an
+older `db/schema.sql` lacks. Without it a check that hands in a line fails after its page is set, so add it before
+deploying a newer worker:
+
+```sh
+npx wrangler d1 execute utterfly --remote --command "ALTER TABLE glossary ADD COLUMN checker TEXT"
+```
 
 The build passes `--remap-path-prefix` to the Rust compiler, so the WebAssembly carries no path from your machine.
 

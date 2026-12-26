@@ -10,6 +10,7 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/fonts/eb-garamond/roman-latin.woff2" as="font" type="font/woff2" crossorigin>
 <script type="module" src="/src/read.ts"></script>
+<noscript><style>.pages .pair { display: block; } .pair .from, .title-leaf { display: none; } .pair .into { max-width: calc(29em + 2 * clamp(28px, 3.3vw, 58px)); margin: 0 auto; }</style></noscript>
 </head>
 <body class="past">
 <header class="runhead inner">
@@ -28,6 +29,7 @@
   <section class="title-page" aria-labelledby="title">
     <div>
       <h1 id="title">a book from the library</h1>
+      <p class="called" id="called"></p>
       <p class="lede" id="state">the library is finding the book.</p>
       <p class="who" id="who"></p>
       <p class="who" id="take"></p>
@@ -41,6 +43,7 @@
     </div>
   </section>
   <ol class="pages" id="pages"></ol>
+  <p class="also" id="also"></p>
   <a class="next" href="/#library"><i>read on:</i> the library</a>
 </main>
 

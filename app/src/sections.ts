@@ -379,10 +379,15 @@ function plate(j: Row) {
     `<li class="stop"><div class="spec"${name === "measured" ? "" : ` aria-hidden="true"`}>${spec}</div><p><span class="nm"><span class="no">${i + 1}</span> ${name}</span> ${text}</p></li>`).join("");
 }
 
+type Store = "localStorage" | "sessionStorage";
+/** What this browser keeps for its reader. Where a visitor has blocked that, even asking for it throws: then the page does without. */
+export const kept = (k: string, s: Store = "localStorage"): string | null => { try { return window[s].getItem(k); } catch { return null; } };
+export const store = (k: string, v: string, s: Store = "localStorage") => { try { window[s].setItem(k, v); } catch { /* not kept */ } };
+
 // ---------- the library: every book in every language, each edition at its stage ----------
 
 let lib: { books: Row[]; langs: Row[]; editions: Row[] } | null = null, book = "metamorphosis", every = false, AVG = 0;
-const wished = new Set<string>(JSON.parse(localStorage.getItem("utterfly.wished") || "[]"));
+const wished = new Set<string>(JSON.parse(kept("utterfly.wished") || "[]"));
 const RANK: Record<string, number> = { imago: 0, pupa: 1, larva: 2, egg: 3 };
 
 /** A book's editions, the visitor's own language first, then the furthest along. */
@@ -444,7 +449,7 @@ async function wish(btn: HTMLButtonElement) {
     const r = await fetch("/api/wish", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ book, lang }) });
     if (!r.ok) throw new Error(String(r.status));
     const d = await r.json();
-    wished.add(key); localStorage.setItem("utterfly.wished", JSON.stringify([...wished]));
+    wished.add(key); store("utterfly.wished", JSON.stringify([...wished]));
     const ed = lib!.editions.find(e => e.book === book && e.lang === lang);
     if (ed) ed.wishes = d.wishes; else lib!.editions.push({ book, lang, stage: d.stage, drafted: 0, done: 0, wishes: d.wishes });
     shelf();
@@ -650,7 +655,7 @@ function stick() {
 type Lent = { name: string; url: string; wings?: string | null };
 /** The code's address, from /api/live: the last step links its end-to-end runs. */
 let REPO = "", stepped = "";
-let lent: Lent | null = JSON.parse(localStorage.getItem("utterfly.agent") || "null"), client = "app", making: Promise<Lent> | null = null;
+let lent: Lent | null = JSON.parse(kept("utterfly.agent") || "null"), client = "app", making: Promise<Lent> | null = null;
 // the wings the visitor chose here: a line no agent has used yet is on no list the library answers with
 if (lent) wear(lent);
 /** The wings picked before the line is made (the line is named for them), whether their tray is open, what the
@@ -670,7 +675,7 @@ export function makeLine(): Promise<Lent> {
     if (!r?.ok) throw new Error((await r?.json().catch(() => null))?.error || "the library did not answer. try again in a moment.");
     const a = await r.json();
     lent = { name: a.name, url: a.url };
-    localStorage.setItem("utterfly.agent", JSON.stringify(lent));
+    store("utterfly.agent", JSON.stringify(lent));
     listeners.forEach(f => f(lent!));
     return lent;
   })().finally(() => { making = null; });
@@ -775,7 +780,7 @@ async function pickWings(k: string) {
     if (!d?.result || d.result.isError) throw new Error(d?.result?.content?.[0]?.text ?? d?.error?.message);
     noteWings({ name: line.name, wings: own ? null : k });
     // kept with the line, as the library keeps it: no list carries the line until its agent first calls
-    lent = { ...line, wings: own ? null : k }; localStorage.setItem("utterfly.agent", JSON.stringify(lent));
+    lent = { ...line, wings: own ? null : k }; store("utterfly.agent", JSON.stringify(lent));
     told = `${own ? `it is named for the ${spoken(k)}, and wears its markings again.` : `it wears the ${spoken(k)}'s markings now.`} its card and the pages it signs show them within a few seconds.`;
     changed = Date.now();
   } catch (e) {

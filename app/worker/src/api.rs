@@ -1,11 +1,14 @@
 //! The JSON the site reads, and the writes a visitor can make: a wish, a flag on a wrong page, and (house only) a
 //! page sent back to be translated again. Read endpoints pass D1's rows through as they are.
 
+use std::sync::LazyLock;
+
 use serde_json::{Value, json};
 use worker::{D1Database, Response};
 
 use crate::checks::{self, Lang};
 use crate::db::{self, Row, now_ms, one, sql};
+use crate::pages::writer;
 use crate::{Res, missions, refuse, respond, text_of, truthy};
 
 fn at<'a>(row: &'a Row, key: &str) -> &'a Value {
@@ -421,7 +424,7 @@ pub async fn edition(db: &D1Database, book: &str, lang: &str) -> Res<Option<Valu
             // the other languages this book can already be read in, the most finished first
             sql!(
                 db,
-                "SELECT e.lang, e.stage, e.drafted, e.done, l.name, l.native, l.script FROM editions e \
+                "SELECT e.lang, e.stage, e.drafted, e.done, e.flown_at, l.name, l.native, l.script FROM editions e \
                    JOIN languages l ON l.code = e.lang \
                  WHERE e.book_id = ? AND e.drafted > 0 ORDER BY e.done DESC, e.drafted DESC, l.speakers DESC",
                 &book
@@ -432,12 +435,33 @@ pub async fn edition(db: &D1Database, book: &str, lang: &str) -> Res<Option<Valu
                 &book,
                 &lang
             )?,
+            // the other books that can be read whole in this language, for whoever has come to the end of this one
+            sql!(
+                db,
+                "SELECT b.id, b.title, b.title_en, b.author, b.lang FROM books b WHERE b.id != ?1 AND (b.lang = ?2 OR EXISTS \
+                   (SELECT 1 FROM editions e WHERE e.book_id = b.id AND e.lang = ?2 AND e.flown_at IS NOT NULL)) ORDER BY b.shelf LIMIT 40",
+                &book,
+                &lang
+            )?,
         ])
         .await?;
     let (Some(b), Some(l)) = (one::<Row>(&r[0])?, one::<Row>(&r[1])?) else {
         return Ok(None);
     };
     let original = at(&l, "code") == at(&b, "lang");
+    let also: Vec<Value> = r[7]
+        .results::<Row>()?
+        .iter()
+        .map(|b| {
+            let url = format!("/read/{}/{lang}", str_at(b, "id"));
+            // among english books a book goes by the name its own page is headed with
+            let name = match lang.as_str() {
+                "en" => Value::Null,
+                _ => called(b, &lang)["title"].take(),
+            };
+            json!({ "url": url, "title_en": at(b, "title_en"), "called": name })
+        })
+        .collect();
     let edition = one::<Row>(&r[2])?.map_or_else(
         || json!({ "stage": if original { "imago" } else { "egg" }, "drafted": 0, "done": 0, "wishes": 0 }),
         Value::Object,
@@ -485,8 +509,48 @@ pub async fn edition(db: &D1Database, book: &str, lang: &str) -> Res<Option<Valu
         .collect();
     Ok(Some(json!({
         "book": b, "lang": l, "original": original, "langs": r[5].results::<Row>()?, "edition": edition, "pages": pages,
-        "sponsors": r[6].results::<Row>()?,
+        "sponsors": r[6].results::<Row>()?, "called": called(&b, &lang), "also": also,
     })))
+}
+
+/// Every book in its original language, and every edition that has flown and when, for the sitemap.
+pub async fn whole(db: &D1Database) -> Res<Vec<(String, String, Option<i64>)>> {
+    #[derive(serde::Deserialize)]
+    struct Whole {
+        book: String,
+        lang: String,
+        at: Option<i64>,
+    }
+    let all: Vec<Whole> = sql!(
+        db,
+        "SELECT b.id AS book, b.lang, NULL AS at, b.shelf FROM books b UNION ALL \
+         SELECT e.book_id, e.lang, e.flown_at, b.shelf FROM editions e JOIN books b ON b.id = e.book_id \
+         WHERE e.flown_at IS NOT NULL ORDER BY shelf, at"
+    )?
+    .all()
+    .await?
+    .results()?;
+    Ok(all.into_iter().map(|w| (w.book, w.lang, w.at)).collect())
+}
+
+/// What a book and its author are called where a language's readers know them already: somebody who looks for the book
+/// looks for these names. A title nobody has told us is null; an author without a name of its own there keeps the one
+/// the library has, unless the book's title says it (Aesop's).
+fn called(b: &Row, lang: &str) -> Value {
+    static NAMES: LazyLock<Value> =
+        LazyLock::new(|| serde_json::from_str(include_str!("titles.json")).expect("valid json"));
+    let [id, title, english, author] =
+        ["id", "title", "title_en", "author"].map(|key| str_at(b, key));
+    let (title, author) = match lang == str_at(b, "lang") {
+        true if title != english => (json!(title), author.as_str()),
+        true => (Value::Null, author.as_str()),
+        false => (NAMES["titles"][&id][lang].clone(), writer(&author)),
+    };
+    let author = match &NAMES["authors"][author][lang] {
+        Value::Null if !english.contains(author) => json!(author),
+        name => name.clone(),
+    };
+    json!({ "title": title, "author": author })
 }
 
 /// The burns that sponsor editions, the newest 100, each with how far its edition has come; `flown` is 1 where it had
@@ -1074,6 +1138,51 @@ fn coverage_said(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_book_is_called_what_its_readers_call_it() {
+        let called = |id: &str,
+                      title: &str,
+                      english: &str,
+                      author: &str,
+                      from: &str,
+                      lang: &str| {
+            let b = json!({ "id": id, "title": title, "title_en": english, "author": author, "lang": from });
+            let c = called(b.as_object().expect("a row"), lang);
+            [
+                c["title"].as_str().unwrap_or_default().to_owned(),
+                c["author"].as_str().unwrap_or_default().to_owned(),
+            ]
+        };
+        let kafka = |lang| {
+            called(
+                "metamorphosis",
+                "Die Verwandlung",
+                "The Metamorphosis",
+                "Franz Kafka",
+                "de",
+                lang,
+            )
+        };
+        assert_eq!(kafka("ja"), ["変身", "フランツ・カフカ"]);
+        assert_eq!(kafka("en"), ["", "Franz Kafka"]);
+        assert_eq!(kafka("de"), ["Die Verwandlung", "Franz Kafka"]);
+        // aesop's name stands in the title, and townsend wrote the english text alone
+        let by = "Aesop, translated by George Fyler Townsend";
+        let aesop = |lang| {
+            called(
+                "aesop",
+                "Æsop’s Fables",
+                "Thirty of Aesop’s Fables",
+                by,
+                "en",
+                lang,
+            )
+        };
+        assert_eq!(aesop("zh"), ["伊索寓言", ""]);
+        assert_eq!(aesop("mg"), ["", ""]);
+        assert_eq!(aesop("en"), ["Æsop’s Fables", by]);
+    }
 
     #[test]
     fn coverage_says_what_its_numbers_say() {

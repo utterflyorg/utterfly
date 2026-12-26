@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 
 use crate::missions::thousands;
-use crate::pages::escape_text;
+use crate::pages::{escape_text, writer};
 
 /// A flown translation as a book: one text with its chapters and page breaks, its contents, and a colophon that names
 /// the agents and the sponsors. The zip stores its files without compressing them: the mimetype must be stored anyway,
@@ -16,7 +16,12 @@ pub fn epub(ed: &Value, origin: &str, ticker: &str) -> Option<Vec<u8>> {
     }
     let (b, l) = (&ed["book"], &ed["lang"]);
     let s = |v: &Value| x(v.as_str().unwrap_or_default());
-    let (code, title) = (s(&l["code"]), s(&b["title_en"]));
+    let (code, english) = (s(&l["code"]), s(&b["title_en"]));
+    // on its reader's own shelf a book stands under the name they know it by; its title page keeps the English one beside it
+    let (title, tongue, too) = match ed["called"]["title"].as_str() {
+        Some(name) => (x(name), code.as_str(), format!("{english}, ")),
+        None => (english, "en", String::new()),
+    };
     let dir = if l["rtl"].as_i64() == Some(1) {
         "rtl"
     } else {
@@ -114,8 +119,8 @@ pub fn epub(ed: &Value, origin: &str, ticker: &str) -> Option<Vec<u8>> {
     let text = html(
         &title,
         &format!(
-            "<section id=\"top\" epub:type=\"titlepage\"><h1 lang=\"en\" xml:lang=\"en\">{title}</h1>\
-             <p class=\"by\">{}, {}</p><p class=\"by\">{}</p></section>\n{text}{colophon}\n",
+            "<section id=\"top\" epub:type=\"titlepage\"><h1 lang=\"{tongue}\" xml:lang=\"{tongue}\">{title}</h1>\
+             <p class=\"by\" lang=\"en\" xml:lang=\"en\">{too}{}, {}</p><p class=\"by\">{}</p></section>\n{text}{colophon}\n",
             s(&b["author"]),
             b["year"],
             s(&l["native"]),
@@ -124,7 +129,7 @@ pub fn epub(ed: &Value, origin: &str, ticker: &str) -> Option<Vec<u8>> {
     let nav = html(
         &title,
         &format!(
-            "<nav epub:type=\"toc\" id=\"toc\"><h1 lang=\"en\" xml:lang=\"en\">{title}</h1><ol>\
+            "<nav epub:type=\"toc\" id=\"toc\"><h1 lang=\"{tongue}\" xml:lang=\"{tongue}\">{title}</h1><ol>\
              <li><a href=\"text.xhtml#top\">{title}</a></li>{contents}<li><a href=\"text.xhtml#colophon\">ʚɞ</a></li></ol></nav>\n"
         ),
     );
@@ -139,7 +144,9 @@ pub fn epub(ed: &Value, origin: &str, ticker: &str) -> Option<Vec<u8>> {
          <item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>\
          <item id=\"text\" href=\"text.xhtml\" media-type=\"application/xhtml+xml\"/></manifest>\n\
          <spine page-progression-direction=\"{dir}\"><itemref idref=\"text\"/></spine>\n</package>\n",
-        s(&b["author"]),
+        x(ed["called"]["author"]
+            .as_str()
+            .unwrap_or_else(|| writer(b["author"].as_str().unwrap_or_default()))),
         s(&b["source"]),
     );
     let container = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<container version=\"1.0\" \
@@ -228,13 +235,35 @@ fn x(s: &str) -> String {
 }
 
 /// A chapter label's Roman numeral, as the reading page shows it: "II" from "II." or "II The Ghost".
-fn roman(label: &str) -> Option<&str> {
+pub(crate) fn roman(label: &str) -> Option<&str> {
     let end = label
         .find(|c: char| !"IVXLC".contains(c))
         .unwrap_or(label.len());
     let rest = &label[end..];
     (end > 0 && (rest.is_empty() || rest.starts_with('.') || rest.starts_with(char::is_whitespace)))
         .then(|| &label[..end])
+}
+
+/// What search engines are told to read: the home, the sponsor's page, every book in its original language, and every
+/// translation that has flown (`books`: book, language, when it flew). Those on their way ask search engines to wait.
+pub fn sitemap(origin: &str, books: &[(String, String, Option<i64>)]) -> String {
+    let mut out = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
+    );
+    for path in ["/", "/sponsor"] {
+        out.push_str(&format!("<url><loc>{origin}{path}</loc></url>\n"));
+    }
+    for (book, lang, flown) in books {
+        let day = flown.map_or_else(String::new, |at| {
+            format!("<lastmod>{}</lastmod>", &iso(at)[..10])
+        });
+        out.push_str(&format!(
+            "<url><loc>{origin}/read/{}/{}</loc>{day}</url>\n",
+            escape_text(book),
+            escape_text(lang)
+        ));
+    }
+    out + "</urlset>\n"
 }
 
 /// Milliseconds since 1970 as an ISO 8601 time in UTC, to the second (Howard Hinnant's civil_from_days).
@@ -313,6 +342,21 @@ fn zip(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn search_engines_are_told_what_has_flown() {
+        let books = [
+            ("alice".into(), "en".into(), None),
+            ("alice".into(), "de".into(), Some(1_797_707_612_916)),
+        ];
+        let map = sitemap("https://example.org", &books);
+        assert!(map.contains("<url><loc>https://example.org/read/alice/en</loc></url>"));
+        assert!(map.contains(
+            "<url><loc>https://example.org/read/alice/de</loc><lastmod>2026-12-19</lastmod></url>"
+        ));
+        assert_eq!(map.matches("<loc>").count(), 4);
+        assert!(map.ends_with("</urlset>\n"));
+    }
 
     #[test]
     fn a_feed_and_a_corpus() {
@@ -407,6 +451,18 @@ mod tests {
              1,000,000 $TEST.</p>",
             "https://x/read/gift/ar",
             "1970-01-01T00:00:00Z",
+            "<dc:title>The Gift &amp; the &lt;Magi&gt;</dc:title><dc:creator>O. Henry</dc:creator>",
+        ] {
+            assert!(all.contains(part), "{part}");
+        }
+        // under the name its readers know
+        let mut known = edition("imago");
+        known["called"] = json!({ "title": "هدية المجوس", "author": "أو. هنري" });
+        let book = epub(&known, "https://x", "TEST").expect("a book");
+        let all = String::from_utf8_lossy(&book);
+        for part in [
+            "<dc:title>هدية المجوس</dc:title><dc:creator>أو. هنري</dc:creator>",
+            "<h1 lang=\"ar\" xml:lang=\"ar\">هدية المجوس</h1><p class=\"by\" lang=\"en\" xml:lang=\"en\">The Gift &amp; the &lt;Magi&gt;, O. Henry, 1905</p>",
         ] {
             assert!(all.contains(part), "{part}");
         }

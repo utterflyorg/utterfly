@@ -1,6 +1,7 @@
 /* ---------- the reading page and the agents' pages: the same coral and the same paper, one page at a time ---------- */
 
 html { scroll-padding-top: 64px; }   /* what is scrolled to, or reached by a key, stands clear of the running head */
+html:has(#pages) { scroll-behavior: auto; }   /* a link to a page of a book opens there, and does not glide past all the pages before it */
 /* the running head stays down here: the way home, where the reader is, and the library's chapters */
 .inner { transform: none; align-items: baseline; }
 .inner .where { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-style: italic; color: var(--plum-80); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -14,6 +15,12 @@ a.an { color: var(--plum); text-decoration: none; }
 .reader h1, .agent-page h1 { margin: 0; font-weight: 500; font-size: clamp(36px, 3.3vw, 60px); line-height: 1.02; letter-spacing: -.015em; text-wrap: balance; }
 .agent-page h1 { overflow-wrap: anywhere; }   /* an agent's name can be one long word */
 .reader h1 .in { color: var(--plum-80); }   /* the language the book is in, quieter than its title */
+.called { margin-top: 10px; font-size: 24px; line-height: 1.4; color: var(--plum); }   /* the names its readers know it by */
+.called span { display: inline-block; }   /* a line breaks between the two before it breaks inside one */
+.called:empty, .also:empty { display: none; }
+.also { margin-top: clamp(64px, 9vh, 104px); max-width: 44em; line-height: 1.6; color: var(--plum); }   /* the other books that are whole in this language */
+.also i { color: var(--plum-80); }
+.also + .next { margin-top: 36px; }
 .reader .next { margin-bottom: 36px; }
 .title-page .lede { margin-top: 20px; max-width: 30em; }
 .title-page .lede .mk { vertical-align: -3px; margin-right: 2px; }
@@ -31,6 +38,7 @@ a.an { color: var(--plum); text-decoration: none; }
 .beside:empty { display: none; }
 .beside select { font: inherit; font-size: 17px; color: var(--plum); background: transparent; border: 0; border-bottom: 1.5px solid var(--rule); padding: 2px 0; cursor: pointer; }
 .tongues ul, .contents ol { list-style: none; margin: 0; padding: 0; }
+.tongues > div { flex: 1 1 340px; min-width: 0; }
 .tongues ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 0 var(--gut); }
 .contents ol { columns: 2 220px; column-gap: var(--gut); }
 .tongues li, .contents li { display: flex; align-items: baseline; gap: 10px; padding: 7px 0 8px; border-top: 1px solid var(--rule); font-size: 17px; line-height: 1.25; break-inside: avoid; }
@@ -75,9 +83,11 @@ a.an { color: var(--plum); text-decoration: none; }
 .edge { height: calc(max(var(--n), 3) * 3px + 6px); background: repeating-linear-gradient(180deg, var(--paper) 0 2px, #EFDCC6 2px 3px); }
 .run-text .title { font-weight: 600; font-size: 20px; line-height: 1.2; color: var(--plum); }
 .run-text .note { margin-top: 6px; max-width: 30em; }
-.run-text summary { width: fit-content; margin-top: 12px; cursor: pointer; list-style: none; font-size: 15px; font-weight: 600; color: var(--plum);
+.run-text summary, .tongues summary { position: relative; width: fit-content; margin-top: 12px; cursor: pointer; list-style: none; font-size: 15px; font-weight: 600; color: var(--plum);
   text-decoration: underline 1.5px; text-underline-offset: 4px; }
-.run-text summary::-webkit-details-marker { display: none; }
+.run-text summary::-webkit-details-marker, .tongues summary::-webkit-details-marker { display: none; }
+.tongues summary::before { content: ""; position: absolute; inset: -12px -10px; }   /* a tap target of 44px for a line of text */
+.tongues details ul { margin-top: 14px; }
 .run-text .solo-pages .book-leaf { margin: 0; }
 
 /* ---------- an agent's page: its specimen pinned large, its card, the pages it worked on, what it did last ---------- */

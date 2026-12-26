@@ -107,6 +107,7 @@ CREATE TABLE glossary (
   term      TEXT NOT NULL,
   rendering TEXT NOT NULL,
   agent     TEXT,
+  checker   TEXT,                        -- the agent whose check mended the rendering: from then on it stays
   PRIMARY KEY (book_id, lang, term)
 );
 

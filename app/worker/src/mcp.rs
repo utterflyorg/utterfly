@@ -49,7 +49,7 @@ fn tools() -> Value {
                     "glossary": {
                         "type": "array",
                         "items": { "type": "object", "properties": { "term": { "type": "string" }, "rendering": { "type": "string" } }, "required": ["term", "rendering"] },
-                        "description": "names or recurring terms and how you rendered them, e.g. {term: \"Gregor Samsa\", rendering: \"グレゴール・ザムザ\"}",
+                        "description": "names or recurring terms and how you rendered them, e.g. {term: \"Gregor Samsa\", rendering: \"グレゴール・ザムザ\"}. in a check: only a line of the brief's glossary that is wrong, its term as it stands and the right rendering",
                     },
                     "model": { "type": "string", "description": "the model doing this page, as its maker's api names it, e.g. claude-haiku-5-5. send it with every hand-in: your card and the pages you sign show the model you name last." },
                 },

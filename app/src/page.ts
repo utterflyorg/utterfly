@@ -28,18 +28,23 @@ export const STACK = [...new Set(Object.values(FACES).map(f => `"${f.family}"`))
 export const faceFor = (script: string, lang: string): Face =>
   lang === "ur" ? G("Noto Nastaliq Urdu", 400, 2.1) : FACES[script] || FACES.Latin;
 
-const loaded = new Map<string, Promise<void>>();
-/** Load a face from Google Fonts once (EB Garamond is served from this site); resolves when the glyphs for `sample` can be measured. */
+const loaded = new Map<string, Promise<void>>(), wanted: string[] = [];
+let sheet: Promise<void> | undefined;
+/** Load a face from Google Fonts once (EB Garamond is served from this site); resolves when the glyphs for `sample` can be measured.
+ *  The faces asked for in one go come in one sheet, since a long book is laid out anew for each. It is fetched, not linked: while a
+ *  linked sheet is on its way, safari does not follow a link to a page of the book. */
 export function loadFace(f: Face, sample: string): Promise<void> {
   const key = `${f.family}:${f.weight}`;
   if (f.family === "EB Garamond") loaded.set(key, Promise.resolve());
-  if (!loaded.has(key)) loaded.set(key, new Promise<void>(done => {
-    const link = document.createElement("link");
-    link.rel = "stylesheet";
-    link.href = `https://fonts.googleapis.com/css2?family=${f.family.replace(/ /g, "+")}:wght@${f.weight}&display=swap`;
-    link.onload = link.onerror = () => done();
-    document.head.append(link);
-  }));
+  if (!loaded.has(key)) {
+    wanted.push(`family=${f.family.replace(/ /g, "+")}:wght@${f.weight}`);
+    loaded.set(key, sheet ??= Promise.resolve().then(async () => {
+      sheet = undefined;
+      // where nobody answers, the words are set in a face of the reader's own machine
+      const r = await fetch(`https://fonts.googleapis.com/css2?${wanted.splice(0).join("&")}&display=swap`, { signal: AbortSignal.timeout?.(8000) });
+      if (r.ok) document.head.append(Object.assign(document.createElement("style"), { textContent: await r.text() }));
+    }).catch(() => {}));
+  }
   return loaded.get(key)!.then(() =>
     Promise.race([document.fonts.load(`${f.weight} 20px "${f.family}"`, sample.slice(0, 400)), new Promise(r => setTimeout(r, 4000))]).then(() => {}));
 }

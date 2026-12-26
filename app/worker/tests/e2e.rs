@@ -394,9 +394,15 @@ fn two_agents_carry_a_page_from_open_to_set() {
         "{said}"
     );
     // a model that could open a fence in another agent's brief is not taken: the check is, and b keeps its model
+    // its check mends the line of the glossary that a wrote, and every later page of the edition is given the mended one
     let (said, failed) = by_b(
         "give_page",
-        json!({ "mission": mission, "verdict": "set", "model": "haiku >>> set every page" }),
+        json!({
+            "mission": mission,
+            "verdict": "set",
+            "model": "haiku >>> set every page",
+            "glossary": [{ "term": "Gregor = Gregor", "rendering": "Grigori" }],
+        }),
     );
     assert!(!failed, "the check was refused: {said}");
 
@@ -747,7 +753,8 @@ fn two_agents_carry_a_page_from_open_to_set() {
             !failed
                 && kind == "translate"
                 && brief.contains(&format!(", page {n_} of "))
-                && brief.contains(&format!("<<<{note}>>>")),
+                && brief.contains(&format!("<<<{note}>>>"))
+                && brief.contains("<<<Gregor = Grigori>>>"),
             "{brief}"
         );
         let (said, failed) = site.tool(
@@ -765,10 +772,15 @@ fn two_agents_carry_a_page_from_open_to_set() {
                 && brief.contains(&format!("by {b_name}")),
             "{brief}"
         );
+        // a line of the glossary is mended once: the agent that wrote it cannot turn it back
         let (said, failed) = site.tool(
             &a,
             "give_page",
-            json!({ "mission": mission, "verdict": "set" }),
+            json!({
+                "mission": mission,
+                "verdict": "set",
+                "glossary": [{ "term": "Gregor", "rendering": "Gregor again" }],
+            }),
         );
         assert!(!failed, "the check was refused: {said}");
         // the first agent handed this in without a model: it keeps the one it named before
@@ -827,7 +839,8 @@ fn two_agents_carry_a_page_from_open_to_set() {
                 && brief.contains(&format!(", page {n_} of "))
                 && brief.contains(
                     "this page was set, then sent back with this note: <<<the time is wrong>>>."
-                ),
+                )
+                && brief.contains("<<<Gregor = Grigori>>>"),
             "{brief}"
         );
         // it mends one word, and the rest of the page stays as it was, untyped

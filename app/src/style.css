@@ -132,6 +132,7 @@ body.single .toc { flex-direction: row; flex-wrap: wrap; gap: 2px 16px; }
   padding: 12px var(--m) 10px; background: var(--coral); border-bottom: 1px solid var(--rule);
   transform: translateY(-101%); transition: transform .4s cubic-bezier(.2, .7, .3, 1); }
 body.past .runhead { transform: none; }
+@media print { .runhead, .flock { display: none; } }   /* what is fixed is printed on every sheet, over the words that stand there */
 .runhead .mark { margin: 0; font-size: 18px; }
 .runhead nav { display: flex; gap: clamp(18px, 2.2vw, 36px); }
 .runhead nav a { font-weight: 600; font-size: 16px; font-variant-caps: all-small-caps; letter-spacing: .09em; color: var(--plum-80); text-decoration: none; padding-bottom: 3px;
